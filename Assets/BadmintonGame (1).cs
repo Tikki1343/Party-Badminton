@@ -131,6 +131,102 @@ public class BadmintonGame : MonoBehaviour
     private int lastResetSeq = -1;
     private bool myServe = false;
 
+    // ---------- Touch controls (phone browsers / WebGL) ----------
+    private Vector2 stickVec = Vector2.zero;
+    private Vector2 stickOrigin;
+    private Vector2 stickKnob;
+    private bool stickActive = false;
+    private int stickFinger = -999;
+    private bool touchDash = false;
+    private bool[] touchHeld = new bool[6];
+    private bool[] touchDown = new bool[6];
+
+    float P1AimX() { return stickActive ? stickVec.x : Input.GetAxis("Horizontal"); }
+    float P1AimZ() { return stickActive ? stickVec.y : Input.GetAxis("Vertical"); }
+
+    Rect TouchBtnRect(int idx)
+    {
+        float W = Screen.width, H = Screen.height;
+        float s = Mathf.Min(W, H) * 0.21f;
+        float sm = s * 0.72f;
+        if (idx == 0) return new Rect(W - s * 1.18f, H - s * 2.28f, s, s);                 // clear
+        if (idx == 1) return new Rect(W - s * 2.42f, H - s * 2.28f, s, s);                 // smash
+        if (idx == 3) return new Rect(W - s * 1.18f, H - s * 1.12f, s, s);                 // drop
+        if (idx == 6) return new Rect(W - s * 2.42f, H - s * 1.12f, s, s);                 // dash
+        if (idx == 2) return new Rect(W - sm * 1.15f, H - s * 2.28f - sm * 1.25f, sm, sm); // thunder
+        if (idx == 4) return new Rect(W - sm * 2.35f, H - s * 2.28f - sm * 1.25f, sm, sm); // phantom
+        if (idx == 5) return new Rect(W - sm * 3.55f, H - s * 2.28f - sm * 1.25f, sm, sm); // mirage
+        return new Rect(0, 0, 0, 0);
+    }
+
+    void ProcessTouch()
+    {
+        for (int i = 0; i < 6; i++) touchDown[i] = false;
+        bool[] nowHeld = new bool[6];
+        bool dashNow = false;
+
+        // Gather pointers (touches + mouse for editor testing), in GUI coords (y down)
+        System.Collections.Generic.List<Vector3> ptrs = new System.Collections.Generic.List<Vector3>();
+        for (int i = 0; i < Input.touchCount; i++)
+        {
+            Touch t = Input.GetTouch(i);
+            if (t.phase == TouchPhase.Canceled || t.phase == TouchPhase.Ended) continue;
+            ptrs.Add(new Vector3(t.position.x, Screen.height - t.position.y, t.fingerId));
+        }
+        if (Input.GetMouseButton(0))
+        {
+            Vector3 mp = Input.mousePosition;
+            ptrs.Add(new Vector3(mp.x, Screen.height - mp.y, -99));
+        }
+
+        bool stickFound = false;
+        int[] btnIdx = new int[7] { 0, 1, 3, 6, 2, 4, 5 };
+        foreach (Vector3 pv in ptrs)
+        {
+            Vector2 p = new Vector2(pv.x, pv.y);
+            int id = (int)pv.z;
+            bool onButton = false;
+            foreach (int bi in btnIdx)
+            {
+                if (TouchBtnRect(bi).Contains(p))
+                {
+                    onButton = true;
+                    if (bi == 6) dashNow = true;
+                    else nowHeld[bi] = true;
+                }
+            }
+            if (onButton) continue;
+            if (p.x < Screen.width * 0.45f)
+            {
+                if (!stickActive)
+                {
+                    stickActive = true;
+                    stickFinger = id;
+                    stickOrigin = p;
+                }
+                if (id == stickFinger)
+                {
+                    stickFound = true;
+                    stickKnob = p;
+                    Vector2 d = (p - stickOrigin) / (Mathf.Min(Screen.width, Screen.height) * 0.13f);
+                    if (d.magnitude > 1f) d = d.normalized;
+                    stickVec = new Vector2(d.x, -d.y);
+                }
+            }
+        }
+        if (stickActive && !stickFound)
+        {
+            stickActive = false;
+            stickVec = Vector2.zero;
+        }
+        for (int i = 0; i < 6; i++)
+        {
+            if (nowHeld[i] && !touchHeld[i]) touchDown[i] = true;
+            touchHeld[i] = nowHeld[i];
+        }
+        touchDash = dashNow;
+    }
+
     void Start()
     {
         // Ground (navy), wide and long
@@ -454,6 +550,8 @@ public class BadmintonGame : MonoBehaviour
         // Start screen: freeze the match until a mode is chosen
         if (inStartScreen) return;
 
+        ProcessTouch();
+
         if (onlineMatch)
         {
             UpdateOnline();
@@ -534,12 +632,12 @@ public class BadmintonGame : MonoBehaviour
 
     void MovePlayer1()
     {
-        float speed = DashSpeed(ref stamina1, ref dashLock1, Input.GetKey(KeyCode.LeftShift), charType1 == 3 ? 1.5f : 1f);
+        float speed = DashSpeed(ref stamina1, ref dashLock1, Input.GetKey(KeyCode.LeftShift) || touchDash, charType1 == 3 ? 1.5f : 1f);
         if (chargeType1 >= 0) speed *= (1f - 0.4f * charge1);
         if (awakenTime1 > 0f) speed *= 1.2f;
         speed *= MoveMul(charType1);
-        float x = Input.GetAxis("Horizontal");
-        float z = Input.GetAxis("Vertical");
+        float x = P1AimX();
+        float z = P1AimZ();
         Vector3 pos = playerFig.root.transform.position;
         pos.x = Mathf.Clamp(pos.x + x * speed * Time.deltaTime, -4.3f, 4.3f);
         pos.z = Mathf.Clamp(pos.z + z * speed * Time.deltaTime, -14f, -0.4f);
@@ -609,12 +707,12 @@ public class BadmintonGame : MonoBehaviour
     {
         // Player 1 shot keys: Space=clear(0), X=smash(1), C=drop(3)
         // First key pressed = shown motion. Pressing a different key mid-charge = feint (actual shot changes, motion stays).
-        if (Input.GetKeyDown(KeyCode.Space)) StartOrFeint(ref chargeType1, ref shownType1, ref charge1, 0);
-        if (Input.GetKeyDown(KeyCode.X)) StartOrFeint(ref chargeType1, ref shownType1, ref charge1, 1);
-        if (Input.GetKeyDown(KeyCode.C)) StartOrFeint(ref chargeType1, ref shownType1, ref charge1, 3);
+        if (Input.GetKeyDown(KeyCode.Space) || touchDown[0]) StartOrFeint(ref chargeType1, ref shownType1, ref charge1, 0);
+        if (Input.GetKeyDown(KeyCode.X) || touchDown[1]) StartOrFeint(ref chargeType1, ref shownType1, ref charge1, 1);
+        if (Input.GetKeyDown(KeyCode.C) || touchDown[3]) StartOrFeint(ref chargeType1, ref shownType1, ref charge1, 3);
         if (chargeType1 >= 0)
         {
-            bool anyHeld = Input.GetKey(KeyCode.Space) || Input.GetKey(KeyCode.X) || Input.GetKey(KeyCode.C);
+            bool anyHeld = Input.GetKey(KeyCode.Space) || Input.GetKey(KeyCode.X) || Input.GetKey(KeyCode.C) || touchHeld[0] || touchHeld[1] || touchHeld[3];
             if (anyHeld)
             {
                 charge1 = Mathf.Min(1f, charge1 + Time.deltaTime / 0.8f * (charType1 == 4 ? 1.4f : 1f));
@@ -851,8 +949,8 @@ public class BadmintonGame : MonoBehaviour
                 rallyHits++;
                 if (specialThreat == 0) { Awaken(0, "必殺返球！"); specialThreat = -1; }
                 special1 = Mathf.Min(100f, special1 + (charType1 == 5 ? 30f : 25f));
-                float aim = Input.GetAxis("Horizontal");
-                float aimF = Input.GetAxis("Vertical");
+                float aim = P1AimX();
+                float aimF = P1AimZ();
                 RegisterShot(true, shotType, aim);
                 SendTo(false, shotType, power, aim, aimF, stamina1);
             }
@@ -929,16 +1027,16 @@ public class BadmintonGame : MonoBehaviour
         if (toPlayerSide)
         {
             int spType = -1;
-            if (Input.GetKeyDown(KeyCode.Z)) spType = 2;
-            if (Input.GetKeyDown(KeyCode.V)) spType = 4;
-            if (Input.GetKeyDown(KeyCode.B)) spType = 5;
+            if (Input.GetKeyDown(KeyCode.Z) || touchDown[2]) spType = 2;
+            if (Input.GetKeyDown(KeyCode.V) || touchDown[4]) spType = 4;
+            if (Input.GetKeyDown(KeyCode.B) || touchDown[5]) spType = 5;
             if (spType >= 0 && special1 >= 50f
                 && DistanceXZ(playerFig.root.transform.position, pos) < 2.1f)
             {
                 bool maxVer = special1 >= 100f;
                 special1 = maxVer ? 0f : special1 - 50f;
                 message = SpecialName(spType) + (maxVer ? " MAX!" : "") + "（1P）";
-                SendSpecial(false, spType, maxVer, Input.GetAxis("Horizontal"), Input.GetAxis("Vertical"), stamina1);
+                SendSpecial(false, spType, maxVer, P1AimX(), P1AimZ(), stamina1);
                 return;
             }
         }
@@ -1428,16 +1526,16 @@ public class BadmintonGame : MonoBehaviour
         if (toPlayerSide)
         {
             int spType = -1;
-            if (Input.GetKeyDown(KeyCode.Z)) spType = 2;
-            if (Input.GetKeyDown(KeyCode.V)) spType = 4;
-            if (Input.GetKeyDown(KeyCode.B)) spType = 5;
+            if (Input.GetKeyDown(KeyCode.Z) || touchDown[2]) spType = 2;
+            if (Input.GetKeyDown(KeyCode.V) || touchDown[4]) spType = 4;
+            if (Input.GetKeyDown(KeyCode.B) || touchDown[5]) spType = 5;
             if (spType >= 0 && special1 >= 50f
                 && DistanceXZ(playerFig.root.transform.position, pos) < 2.1f)
             {
                 bool maxVer = special1 >= 100f;
                 special1 = maxVer ? 0f : special1 - 50f;
                 message = SpecialName(spType) + (maxVer ? " MAX!" : "") + "（あなた）";
-                SendSpecial(false, spType, maxVer, Input.GetAxis("Horizontal"), Input.GetAxis("Vertical"), stamina1);
+                SendSpecial(false, spType, maxVer, P1AimX(), P1AimZ(), stamina1);
                 return;
             }
         }
@@ -1488,7 +1586,8 @@ public class BadmintonGame : MonoBehaviour
     // ---------- Dedicated UI (code-built styles, no assets) ----------
     private bool uiInit = false;
     private Texture2D texPanel, texPanelDark, texBarBg, texCyan, texOrange, texGreen, texRed, texGold;
-    private GUIStyle titleStyle, subTitleStyle, btnStyle, scoreStyle, nameStyle, msgStyle, bigMsgStyle, smallStyle, gaugeLabelStyle, centerLabelStyle;
+    private GUIStyle titleStyle, subTitleStyle, btnStyle, scoreStyle, nameStyle, msgStyle, bigMsgStyle, smallStyle, gaugeLabelStyle, centerLabelStyle, touchLabelStyle;
+    private Texture2D texCircle;
 
     static Texture2D MakeTex(float r, float g, float b, float a)
     {
@@ -1568,6 +1667,41 @@ public class BadmintonGame : MonoBehaviour
         centerLabelStyle.fontSize = 16;
         centerLabelStyle.alignment = TextAnchor.MiddleCenter;
         centerLabelStyle.normal.textColor = new Color(0.85f, 0.9f, 1f);
+
+        touchLabelStyle = new GUIStyle();
+        touchLabelStyle.fontSize = 15;
+        touchLabelStyle.fontStyle = FontStyle.Bold;
+        touchLabelStyle.alignment = TextAnchor.MiddleCenter;
+        touchLabelStyle.normal.textColor = Color.white;
+
+        Font jpFont = Resources.Load<Font>("NotoSansJP");
+        if (jpFont != null)
+        {
+            titleStyle.font = jpFont;
+            subTitleStyle.font = jpFont;
+            btnStyle.font = jpFont;
+            scoreStyle.font = jpFont;
+            nameStyle.font = jpFont;
+            msgStyle.font = jpFont;
+            bigMsgStyle.font = jpFont;
+            smallStyle.font = jpFont;
+            gaugeLabelStyle.font = jpFont;
+            centerLabelStyle.font = jpFont;
+            touchLabelStyle.font = jpFont;
+            GUI.skin.font = jpFont;
+        }
+
+        texCircle = new Texture2D(128, 128);
+        for (int y = 0; y < 128; y++)
+        {
+            for (int x = 0; x < 128; x++)
+            {
+                float d = Vector2.Distance(new Vector2(x, y), new Vector2(64, 64));
+                float a = Mathf.Clamp01((62f - d) / 6f);
+                texCircle.SetPixel(x, y, new Color(1f, 1f, 1f, a));
+            }
+        }
+        texCircle.Apply();
     }
 
     void DrawBar(float x, float y, float w, float frac, Texture2D fill)
@@ -1575,6 +1709,44 @@ public class BadmintonGame : MonoBehaviour
         GUI.DrawTexture(new Rect(x, y, w, 14), texBarBg);
         float fw = Mathf.Clamp01(frac) * (w - 4);
         if (fw > 1f) GUI.DrawTexture(new Rect(x + 2, y + 2, fw, 10), fill);
+    }
+
+    void DrawTouchButton(int idx, string label, Color tint, bool held)
+    {
+        Rect r = TouchBtnRect(idx);
+        GUI.color = new Color(tint.r, tint.g, tint.b, held ? 0.95f : 0.55f);
+        GUI.DrawTexture(r, texCircle);
+        GUI.color = Color.white;
+        GUI.Label(r, label, touchLabelStyle);
+    }
+
+    void DrawTouchControls()
+    {
+        if (inStartScreen) return;
+        if (!Input.touchSupported && !Application.isEditor) return;
+
+        // Joystick (bottom left)
+        float js = Mathf.Min(Screen.width, Screen.height) * 0.21f;
+        Vector2 basePos = stickActive ? stickOrigin : new Vector2(js * 0.85f, Screen.height - js * 0.85f);
+        GUI.color = new Color(1f, 1f, 1f, stickActive ? 0.35f : 0.18f);
+        GUI.DrawTexture(new Rect(basePos.x - js * 0.75f, basePos.y - js * 0.75f, js * 1.5f, js * 1.5f), texCircle);
+        Vector2 knobPos = stickActive ? stickKnob : basePos;
+        GUI.color = new Color(0f, 0.9f, 1f, stickActive ? 0.8f : 0.3f);
+        GUI.DrawTexture(new Rect(knobPos.x - js * 0.32f, knobPos.y - js * 0.32f, js * 0.64f, js * 0.64f), texCircle);
+        GUI.color = Color.white;
+
+        // Shot buttons (bottom right)
+        DrawTouchButton(0, "クリア", new Color(0f, 0.75f, 0.95f), touchHeld[0]);
+        DrawTouchButton(1, "スマッシュ", new Color(1f, 0.5f, 0.15f), touchHeld[1]);
+        DrawTouchButton(3, "ドロップ", new Color(0.35f, 0.9f, 0.45f), touchHeld[3]);
+        DrawTouchButton(6, "ダッシュ", new Color(0.6f, 0.65f, 0.75f), touchDash);
+
+        // Special buttons (small, above the shot cluster; dim until the gauge is ready)
+        bool spReady = special1 >= 50f;
+        Color dim = new Color(0.4f, 0.4f, 0.45f);
+        DrawTouchButton(2, "サンダー", spReady ? new Color(1f, 0.8f, 0.2f) : dim, touchHeld[2]);
+        DrawTouchButton(4, "ファントム", spReady ? new Color(0.7f, 0.35f, 1f) : dim, touchHeld[4]);
+        DrawTouchButton(5, "ミラージュ", spReady ? new Color(0.3f, 1f, 0.6f) : dim, touchHeld[5]);
     }
 
     void OnGUI()
@@ -1633,6 +1805,8 @@ public class BadmintonGame : MonoBehaviour
                 }
                 sy += 66;
             }
+            if (GUI.Button(new Rect(px + 30, py + ph - 108, 230, 38), "1Pキャラ変更", btnStyle)) SetCharType(0, (charType1 + 1) % 6);
+            if (GUI.Button(new Rect(px + pw - 260, py + ph - 108, 230, 38), "相手キャラ変更", btnStyle)) SetCharType(1, (charType2 + 1) % 6);
             GUI.Label(new Rect(px, py + ph - 58, pw, 24), "1P: " + charNames[charType1] + "　/　相手: " + charNames[charType2], centerLabelStyle);
             GUI.Label(new Rect(px, py + ph - 32, pw, 24), "T / Y: キャラ変更", centerLabelStyle);
             return;
@@ -1715,6 +1889,9 @@ public class BadmintonGame : MonoBehaviour
             if (w1 != "") analysis = analysis == "" ? w1 : analysis + " / " + w1;
         }
         if (analysis != "") GUI.Label(new Rect(16, byy, 760, 22), analysis, smallStyle);
+
+        // ---------- Touch controls ----------
+        DrawTouchControls();
 
         // ---------- Help ----------
         if (showHelp)
