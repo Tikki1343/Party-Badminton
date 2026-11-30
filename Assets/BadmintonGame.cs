@@ -1,4 +1,6 @@
 using UnityEngine;
+using Fusion;
+using System.Collections.Generic;
 
 public class BadmintonGame : MonoBehaviour
 {
@@ -113,6 +115,10 @@ public class BadmintonGame : MonoBehaviour
 
     // Simple start screen (temporary UI; full design comes later)
     private bool inStartScreen = true;
+
+    // PHASE 8 online: connection test only (Shared Mode, fixed room name)
+    private NetworkRunner runner;
+    private string onlineStatus = "";
 
     void Start()
     {
@@ -1154,6 +1160,25 @@ public class BadmintonGame : MonoBehaviour
         return Mathf.Sqrt(dx * dx + dz * dz);
     }
 
+    async void StartOnline()
+    {
+        if (runner != null) return;
+        onlineStatus = "接続中...";
+        GameObject go = new GameObject("NetworkRunner");
+        runner = go.AddComponent<NetworkRunner>();
+        NetworkSceneManagerDefault sceneManager = go.AddComponent<NetworkSceneManagerDefault>();
+        StartGameResult result = await runner.StartGame(new StartGameArgs
+        {
+            GameMode = GameMode.Shared,
+            SessionName = "room1",
+            SceneManager = sceneManager
+        });
+        if (!result.Ok)
+        {
+            onlineStatus = "接続失敗: " + result.ShutdownReason;
+        }
+    }
+
     void OnGUI()
     {
         // Start screen (temporary simple version)
@@ -1172,7 +1197,20 @@ public class BadmintonGame : MonoBehaviour
                 inStartScreen = false;
                 ResetMatch();
             }
-            GUI.Label(new Rect(Screen.width / 2 - 100, Screen.height / 2 + 70, 220, 30), "T / Y: キャラ変更");
+            if (GUI.Button(new Rect(Screen.width / 2 - 80, Screen.height / 2 + 60, 160, 45), "オンライン接続テスト"))
+            {
+                StartOnline();
+            }
+            string status = onlineStatus;
+            if (runner != null && runner.IsConnectedToServer && runner.SessionInfo != null)
+            {
+                status = "ルーム参加中: " + runner.SessionInfo.PlayerCount + "人";
+            }
+            if (status != "")
+            {
+                GUI.Label(new Rect(Screen.width / 2 - 100, Screen.height / 2 + 120, 300, 30), status);
+            }
+            GUI.Label(new Rect(Screen.width / 2 - 100, Screen.height / 2 + 150, 220, 30), "T / Y: キャラ変更");
             return;
         }
 
