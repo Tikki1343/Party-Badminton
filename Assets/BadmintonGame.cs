@@ -1485,92 +1485,246 @@ public class BadmintonGame : MonoBehaviour
         flying = true;
     }
 
+    // ---------- Dedicated UI (code-built styles, no assets) ----------
+    private bool uiInit = false;
+    private Texture2D texPanel, texPanelDark, texBarBg, texCyan, texOrange, texGreen, texRed, texGold;
+    private GUIStyle titleStyle, subTitleStyle, btnStyle, scoreStyle, nameStyle, msgStyle, bigMsgStyle, smallStyle, gaugeLabelStyle, centerLabelStyle;
+
+    static Texture2D MakeTex(float r, float g, float b, float a)
+    {
+        Texture2D t = new Texture2D(1, 1);
+        t.SetPixel(0, 0, new Color(r, g, b, a));
+        t.Apply();
+        return t;
+    }
+
+    void InitUI()
+    {
+        if (uiInit) return;
+        uiInit = true;
+        texPanel = MakeTex(0.05f, 0.09f, 0.2f, 0.88f);
+        texPanelDark = MakeTex(0.02f, 0.04f, 0.1f, 0.75f);
+        texBarBg = MakeTex(0.1f, 0.12f, 0.18f, 0.9f);
+        texCyan = MakeTex(0f, 0.9f, 1f, 1f);
+        texOrange = MakeTex(1f, 0.55f, 0.15f, 1f);
+        texGreen = MakeTex(0.3f, 0.95f, 0.45f, 1f);
+        texRed = MakeTex(0.95f, 0.3f, 0.3f, 1f);
+        texGold = MakeTex(1f, 0.8f, 0.2f, 1f);
+
+        titleStyle = new GUIStyle();
+        titleStyle.fontSize = 62;
+        titleStyle.fontStyle = FontStyle.Bold;
+        titleStyle.alignment = TextAnchor.MiddleCenter;
+        titleStyle.normal.textColor = Color.white;
+
+        subTitleStyle = new GUIStyle();
+        subTitleStyle.fontSize = 18;
+        subTitleStyle.alignment = TextAnchor.MiddleCenter;
+        subTitleStyle.normal.textColor = new Color(0.6f, 0.85f, 1f);
+
+        btnStyle = new GUIStyle(GUI.skin.button);
+        btnStyle.fontSize = 22;
+        btnStyle.fontStyle = FontStyle.Bold;
+        btnStyle.normal.background = MakeTex(0.07f, 0.16f, 0.35f, 1f);
+        btnStyle.normal.textColor = Color.white;
+        btnStyle.hover.background = MakeTex(0f, 0.55f, 0.75f, 1f);
+        btnStyle.hover.textColor = Color.white;
+        btnStyle.active.background = MakeTex(0f, 0.75f, 0.95f, 1f);
+        btnStyle.active.textColor = Color.white;
+
+        scoreStyle = new GUIStyle();
+        scoreStyle.fontSize = 46;
+        scoreStyle.fontStyle = FontStyle.Bold;
+        scoreStyle.alignment = TextAnchor.MiddleCenter;
+        scoreStyle.normal.textColor = Color.white;
+
+        nameStyle = new GUIStyle();
+        nameStyle.fontSize = 19;
+        nameStyle.fontStyle = FontStyle.Bold;
+        nameStyle.normal.textColor = Color.white;
+
+        msgStyle = new GUIStyle();
+        msgStyle.fontSize = 30;
+        msgStyle.fontStyle = FontStyle.Bold;
+        msgStyle.alignment = TextAnchor.MiddleCenter;
+        msgStyle.normal.textColor = Color.white;
+
+        bigMsgStyle = new GUIStyle();
+        bigMsgStyle.fontSize = 46;
+        bigMsgStyle.fontStyle = FontStyle.Bold;
+        bigMsgStyle.alignment = TextAnchor.MiddleCenter;
+        bigMsgStyle.normal.textColor = new Color(1f, 0.9f, 0.4f);
+
+        smallStyle = new GUIStyle();
+        smallStyle.fontSize = 14;
+        smallStyle.normal.textColor = new Color(0.75f, 0.82f, 0.95f);
+
+        gaugeLabelStyle = new GUIStyle();
+        gaugeLabelStyle.fontSize = 15;
+        gaugeLabelStyle.fontStyle = FontStyle.Bold;
+        gaugeLabelStyle.normal.textColor = Color.white;
+
+        centerLabelStyle = new GUIStyle();
+        centerLabelStyle.fontSize = 16;
+        centerLabelStyle.alignment = TextAnchor.MiddleCenter;
+        centerLabelStyle.normal.textColor = new Color(0.85f, 0.9f, 1f);
+    }
+
+    void DrawBar(float x, float y, float w, float frac, Texture2D fill)
+    {
+        GUI.DrawTexture(new Rect(x, y, w, 14), texBarBg);
+        float fw = Mathf.Clamp01(frac) * (w - 4);
+        if (fw > 1f) GUI.DrawTexture(new Rect(x + 2, y + 2, fw, 10), fill);
+    }
+
     void OnGUI()
     {
-        // Start screen (temporary simple version)
+        InitUI();
+        float W = Screen.width;
+        float H = Screen.height;
+
+        // ---------- Start screen ----------
         if (inStartScreen)
         {
-            GUI.Label(new Rect(Screen.width / 2 - 100, Screen.height / 2 - 120, 200, 40), "PARTY BADMINTON");
-            if (GUI.Button(new Rect(Screen.width / 2 - 80, Screen.height / 2 - 60, 160, 45), "CPU戦"))
+            float pw = 560f, ph = 540f;
+            float px = W / 2 - pw / 2, py = H / 2 - ph / 2;
+            GUI.DrawTexture(new Rect(px, py, pw, ph), texPanel);
+            GUI.DrawTexture(new Rect(px, py, pw, 6), texCyan);
+
+            GUI.Label(new Rect(px, py + 26, pw, 80), "PARTY", titleStyle);
+            GUI.Label(new Rect(px, py + 100, pw, 80), "BADMINTON", titleStyle);
+            GUI.Label(new Rect(px, py + 186, pw, 30), "オンライン対戦バドミントン", subTitleStyle);
+
+            float bw = 320f, bh = 56f, bx = W / 2 - bw / 2;
+            float by = py + 238;
+            if (GUI.Button(new Rect(bx, by, bw, bh), "CPU戦", btnStyle))
             {
                 twoPlayer = false;
                 inStartScreen = false;
                 ResetMatch();
             }
-            if (GUI.Button(new Rect(Screen.width / 2 - 80, Screen.height / 2, 160, 45), "2人対戦"))
+            if (GUI.Button(new Rect(bx, by + 72, bw, bh), "2人対戦", btnStyle))
             {
                 twoPlayer = true;
                 inStartScreen = false;
                 ResetMatch();
             }
-            if (GUI.Button(new Rect(Screen.width / 2 - 80, Screen.height / 2 + 60, 160, 45), "オンライン接続テスト"))
+            if (GUI.Button(new Rect(bx, by + 144, bw, bh), "オンライン接続", btnStyle))
             {
                 StartOnline();
             }
+
             string status = onlineStatus;
             if (runner != null && runner.IsConnectedToServer && runner.SessionInfo != null)
             {
                 status = "ルーム参加中: " + runner.SessionInfo.PlayerCount + "人";
             }
+            float sy = by + 216;
             if (status != "")
             {
-                GUI.Label(new Rect(Screen.width / 2 - 100, Screen.height / 2 + 120, 300, 30), status);
+                GUI.Label(new Rect(px, sy, pw, 26), status, centerLabelStyle);
+                sy += 30;
             }
             if (runner != null && runner.IsConnectedToServer && runner.SessionInfo != null && runner.SessionInfo.PlayerCount >= 2)
             {
-                if (GUI.Button(new Rect(Screen.width / 2 - 80, Screen.height / 2 + 190, 160, 45), "オンライン対戦スタート"))
+                if (GUI.Button(new Rect(bx, sy, bw, bh), "オンライン対戦スタート", btnStyle))
                 {
                     StartOnlineMatch();
                 }
+                sy += 66;
             }
-            GUI.Label(new Rect(Screen.width / 2 - 100, Screen.height / 2 + 150, 220, 30), "T / Y: キャラ変更");
+            GUI.Label(new Rect(px, py + ph - 58, pw, 24), "1P: " + charNames[charType1] + "　/　相手: " + charNames[charType2], centerLabelStyle);
+            GUI.Label(new Rect(px, py + ph - 32, pw, 24), "T / Y: キャラ変更", centerLabelStyle);
             return;
         }
 
-        // Compact HUD: only the essentials. Full help is behind the H key.
         string rightName = onlineMatch ? "相手" : (twoPlayer ? "2P" : "CPU");
-        GUI.Label(new Rect(10, 10, 500, 30), "1P " + playerScore + " - " + cpuScore + " " + rightName);
-        GUI.Label(new Rect(10, 40, 500, 30), "1P " + charNames[charType1] + " / 必殺 " + (int)special1 + "% / 体力 " + (int)stamina1);
-        if (twoPlayer)
-        {
-            GUI.Label(new Rect(10, 70, 500, 30), "2P " + charNames[charType2] + " / 必殺 " + (int)special2 + "% / 体力 " + (int)stamina2);
-        }
-        else
-        {
-            GUI.Label(new Rect(10, 70, 500, 30), rightName + " " + charNames[charType2]);
-        }
-        if (onlineMatch)
-        {
-            GUI.Label(new Rect(10, 130, 1200, 30), "同期状態: " + syncStatus);
-        }
+
+        // ---------- Scoreboard (top center) ----------
+        float sw = 470f;
+        GUI.DrawTexture(new Rect(W / 2 - sw / 2, 10, sw, 66), texPanel);
+        GUI.DrawTexture(new Rect(W / 2 - sw / 2, 10, sw, 4), texCyan);
+        GUI.Label(new Rect(W / 2 - sw / 2 + 18, 20, 130, 30), "YOU", nameStyle);
+        GUI.Label(new Rect(W / 2 - sw / 2 + 18, 46, 130, 22), charNames[charType1], smallStyle);
+        GUI.Label(new Rect(W / 2 - 80, 12, 160, 60), playerScore + " - " + cpuScore, scoreStyle);
+        nameStyle.alignment = TextAnchor.UpperRight;
+        GUI.Label(new Rect(W / 2 + sw / 2 - 148, 20, 130, 30), rightName, nameStyle);
+        nameStyle.alignment = TextAnchor.UpperLeft;
+        GUI.Label(new Rect(W / 2 + sw / 2 - 148, 46, 130, 22), "", smallStyle);
+        smallStyle.alignment = TextAnchor.UpperRight;
+        GUI.Label(new Rect(W / 2 + sw / 2 - 148, 46, 130, 22), onlineMatch ? "" : charNames[charType2], smallStyle);
+        smallStyle.alignment = TextAnchor.UpperLeft;
+
+        // ---------- Message (center, under the scoreboard) ----------
         if (message != "")
         {
-            GUI.Label(new Rect(10, 100, 600, 30), message);
+            GUI.DrawTexture(new Rect(W / 2 - 390, 88, 780, 58), texPanelDark);
+            GUI.Label(new Rect(W / 2 - 390, 92, 780, 52), message, gameOver ? bigMsgStyle : msgStyle);
         }
-        if (awakenTime1 > 0f) GUI.Label(new Rect(10, 130, 400, 30), "1P 覚醒中！ あと" + (int)awakenTime1 + "秒");
-        if (awakenTime2 > 0f) GUI.Label(new Rect(10, 160, 400, 30), rightName + " 覚醒中！ あと" + (int)awakenTime2 + "秒");
 
-        // One analysis line only
+        // ---------- Player gauges (top left) ----------
+        float gx = 16f, gy = 12f, gw = 252f;
+        GUI.DrawTexture(new Rect(gx, gy, gw, 92), texPanelDark);
+        GUI.Label(new Rect(gx + 12, gy + 8, gw - 24, 22), "必殺ゲージ " + (int)special1 + "%" + (special1 >= 100f ? " MAX!" : (special1 >= 50f ? " 発動OK!" : "")), gaugeLabelStyle);
+        DrawBar(gx + 12, gy + 32, gw - 24, special1 / 100f, special1 >= 100f ? texGold : texCyan);
+        GUI.Label(new Rect(gx + 12, gy + 50, gw - 24, 22), "体力 " + (int)stamina1, gaugeLabelStyle);
+        DrawBar(gx + 12, gy + 74, gw - 24, stamina1 / 100f, stamina1 < 25f ? texRed : texGreen);
+        float ly = gy + 112;
+        if (awakenTime1 > 0f)
+        {
+            GUI.Label(new Rect(gx + 4, ly, 300, 24), "覚醒中！ あと" + (int)awakenTime1 + "秒", gaugeLabelStyle);
+            ly += 26;
+        }
+
+        // ---------- Opponent gauges (local 2P only, top right) ----------
+        if (twoPlayer && !onlineMatch)
+        {
+            float ox = W - 16f - gw;
+            GUI.DrawTexture(new Rect(ox, gy, gw, 92), texPanelDark);
+            GUI.Label(new Rect(ox + 12, gy + 8, gw - 24, 22), "必殺ゲージ " + (int)special2 + "%" + (special2 >= 100f ? " MAX!" : (special2 >= 50f ? " 発動OK!" : "")), gaugeLabelStyle);
+            DrawBar(ox + 12, gy + 32, gw - 24, special2 / 100f, special2 >= 100f ? texGold : texOrange);
+            GUI.Label(new Rect(ox + 12, gy + 50, gw - 24, 22), "体力 " + (int)stamina2, gaugeLabelStyle);
+            DrawBar(ox + 12, gy + 74, gw - 24, stamina2 / 100f, stamina2 < 25f ? texRed : texGreen);
+            if (awakenTime2 > 0f)
+            {
+                GUI.Label(new Rect(ox + 4, ly, 300, 24), "2P 覚醒中！ あと" + (int)awakenTime2 + "秒", gaugeLabelStyle);
+            }
+        }
+        else if (awakenTime2 > 0f)
+        {
+            GUI.Label(new Rect(gx + 4, ly, 320, 24), rightName + " 覚醒中！ あと" + (int)awakenTime2 + "秒", gaugeLabelStyle);
+        }
+
+        // ---------- Bottom-left info ----------
+        float byy = H - 34;
+        if (onlineMatch)
+        {
+            GUI.Label(new Rect(16, byy - 24, 1100, 22), "同期状態: " + syncStatus, smallStyle);
+        }
         string analysis = "";
-        if (!twoPlayer)
+        if (!twoPlayer && !onlineMatch)
         {
             analysis = WeaknessText(0);
             if (cpuAdaptType >= 0) analysis = "CPU警戒中: " + TypeName(cpuAdaptType);
             if (feintStreak >= 3) analysis = "CPUがフェイントを警戒中…";
         }
-        else
+        else if (twoPlayer)
         {
             analysis = WeaknessText(0);
             string w1 = WeaknessText(1);
             if (w1 != "") analysis = analysis == "" ? w1 : analysis + " / " + w1;
         }
-        if (analysis != "") GUI.Label(new Rect(10, 190, 700, 30), analysis);
+        if (analysis != "") GUI.Label(new Rect(16, byy, 760, 22), analysis, smallStyle);
 
+        // ---------- Help ----------
         if (showHelp)
         {
-            GUI.Label(new Rect(10, 230, 760, 30), "1P: WASD移動, Shift=ダッシュ, スペース=クリア, X=スマッシュ, C=ドロップ, Z/V/B=必殺, T=キャラ変更");
-            GUI.Label(new Rect(10, 260, 760, 30), "2P: 矢印移動, 右Shift=ダッシュ, Enter=クリア, /=スマッシュ, .=ドロップ, ,/N/M=必殺, Y=キャラ変更");
-            GUI.Label(new Rect(10, 290, 760, 30), "モード: 1=CPU戦, 2=2人対戦, R=再戦, H=ヘルプ表示/非表示");
+            float hw = 820f, hh = 170f;
+            GUI.DrawTexture(new Rect(W / 2 - hw / 2, H / 2 - hh / 2, hw, hh), texPanel);
+            GUI.Label(new Rect(W / 2 - hw / 2 + 24, H / 2 - hh / 2 + 18, hw - 48, 26), "1P: WASD移動, Shift=ダッシュ, スペース=クリア, X=スマッシュ, C=ドロップ, Z/V/B=必殺, T=キャラ変更", centerLabelStyle);
+            GUI.Label(new Rect(W / 2 - hw / 2 + 24, H / 2 - hh / 2 + 52, hw - 48, 26), "2P: 矢印移動, 右Shift=ダッシュ, Enter=クリア, /=スマッシュ, .=ドロップ, ,/N/M=必殺, Y=キャラ変更", centerLabelStyle);
+            GUI.Label(new Rect(W / 2 - hw / 2 + 24, H / 2 - hh / 2 + 86, hw - 48, 26), "打ち方: キーを押して離すと打つ。長押しでチャージ（強いショット＋ブレ減少）", centerLabelStyle);
+            GUI.Label(new Rect(W / 2 - hw / 2 + 24, H / 2 - hh / 2 + 120, hw - 48, 26), "モード: 1=CPU戦, 2=2人対戦, R=再戦, Esc=タイトル, H=ヘルプ表示/非表示", centerLabelStyle);
         }
     }
 }
