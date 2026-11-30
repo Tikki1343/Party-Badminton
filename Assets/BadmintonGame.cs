@@ -47,6 +47,16 @@ public class BadmintonGame : MonoBehaviour
     private bool toPlayerSide = true;
     private bool cpuWillMiss = false;
     private float serveTimer = 1f;
+    private bool serveWait = false;
+    private bool serverIsP1 = true;
+    private int serveSwingOverride = -1;
+    private bool serveTargetActive = false;
+    private float serveTargetX = 0f;
+    private float serveTargetZ = 5f;
+    private bool lastServeWasServe = false;
+    private float lastServeServerX = 0f;
+    private bool expectServe = false;
+    private bool lastPointWasFault = false;
     private bool gameOver = false;
 
     private int playerScore = 0;
@@ -261,8 +271,8 @@ public class BadmintonGame : MonoBehaviour
         SetMat(net, new Color(0.9f, 0.9f, 0.9f));
 
         // Stick-figure players with rackets
-        playerFig = MakePlayer("Player", new Vector3(0f, 0f, -5f), new Color(0f, 0.9f, 1f));
-        cpuFig = MakePlayer("CPU", new Vector3(0f, 0f, 5f), new Color(1f, 0.6f, 0f));
+        playerFig = MakePlayer("Player", new Vector3(0f, 0f, -5f), charType1, true);
+        cpuFig = MakePlayer("CPU", new Vector3(0f, 0f, 5f), charType2, false);
 
         // Charge rings under each player
         chargeRing1 = MakeRing(new Color(0f, 0.9f, 1f));
@@ -310,8 +320,11 @@ public class BadmintonGame : MonoBehaviour
             cam.transform.position = new Vector3(0f, 8f, -14.5f);
             cam.transform.LookAt(new Vector3(0f, 0f, 1f));
             cam.clearFlags = CameraClearFlags.SolidColor;
-            cam.backgroundColor = new Color(0.55f, 0.65f, 0.75f);
+            cam.backgroundColor = new Color(0.03f, 0.04f, 0.09f);
         }
+
+        InitAudio();
+        BuildStadium();
     }
 
     // Explicit materials: builds can strip the primitives' default material, so create our own.
@@ -375,32 +388,118 @@ public class BadmintonGame : MonoBehaviour
         return pivot.transform;
     }
 
-    StickFigure MakePlayer(string objName, Vector3 pos, Color color)
+    // ---------- Character visuals (per type; gameplay stats unchanged) ----------
+    struct CharSpec
     {
+        public Color main, accent, skin, hair;
+        public float width;
+        public bool longSleeve, asym;
+    }
+
+    CharSpec SpecFor(int type)
+    {
+        CharSpec sp = new CharSpec();
+        sp.skin = new Color(1f, 0.85f, 0.7f);
+        sp.hair = new Color(0.16f, 0.1f, 0.06f);
+        sp.width = 1f;
+        if (type == 0) { // POWER: big, red/black, short hair
+            sp.main = new Color(0.82f, 0.12f, 0.15f); sp.accent = new Color(0.07f, 0.07f, 0.09f);
+            sp.skin = new Color(0.96f, 0.72f, 0.55f); sp.width = 1.38f;
+        } else if (type == 1) { // SPEED: slim, blue/white
+            sp.main = new Color(0.15f, 0.45f, 0.95f); sp.accent = new Color(0.95f, 0.97f, 1f);
+            sp.hair = new Color(0.5f, 0.34f, 0.16f); sp.width = 0.84f;
+        } else if (type == 2) { // TACTICAL: purple/silver, long hair
+            sp.main = new Color(0.45f, 0.2f, 0.75f); sp.accent = new Color(0.78f, 0.8f, 0.88f);
+            sp.hair = new Color(0.25f, 0.16f, 0.3f); sp.width = 0.92f;
+        } else if (type == 3) { // DEFENSE: sturdy, green/black, long sleeves + headband
+            sp.main = new Color(0.1f, 0.52f, 0.3f); sp.accent = new Color(0.07f, 0.09f, 0.08f);
+            sp.skin = new Color(0.93f, 0.7f, 0.52f); sp.width = 1.16f; sp.longSleeve = true;
+        } else if (type == 4) { // TRICKSTER: orange/black, spiky hair, asymmetric kit
+            sp.main = new Color(1f, 0.5f, 0.1f); sp.accent = new Color(0.08f, 0.08f, 0.1f);
+            sp.hair = new Color(1f, 0.45f, 0.08f); sp.width = 0.96f; sp.asym = true;
+        } else { // ALL ROUNDER: white/navy
+            sp.main = new Color(0.94f, 0.95f, 0.98f); sp.accent = new Color(0.1f, 0.16f, 0.42f);
+            sp.hair = new Color(0.35f, 0.22f, 0.12f); sp.width = 1f;
+        }
+        return sp;
+    }
+
+    GameObject Part(PrimitiveType pt, Transform parent, Vector3 lp, Vector3 ls, Color c, bool shadow = true)
+    {
+        GameObject go = GameObject.CreatePrimitive(pt);
+        go.transform.SetParent(parent);
+        go.transform.localPosition = lp;
+        go.transform.localScale = ls;
+        SetMat(go, c);
+        if (!shadow)
+        {
+            Renderer r = go.GetComponent<Renderer>();
+            r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+        }
+        return go;
+    }
+
+    Transform MakeArm(GameObject root, Vector3 shoulderPos, CharSpec sp, Color sleeveColor, Color team)
+    {
+        Transform pivot = MakeLimb(root, shoulderPos, 0.65f, 0.095f, sp.longSleeve ? sp.main : sp.skin);
+        GameObject sleeve = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+        sleeve.transform.SetParent(pivot);
+        sleeve.transform.localPosition = new Vector3(0f, -0.16f, 0f);
+        sleeve.transform.localScale = new Vector3(0.15f, 0.17f, 0.15f);
+        SetMat(sleeve, sleeveColor);
+        Part(PrimitiveType.Cylinder, pivot, new Vector3(0f, -0.55f, 0f), new Vector3(0.115f, 0.05f, 0.115f), team, false);
+        Part(PrimitiveType.Sphere, pivot, new Vector3(0f, -0.68f, 0f), new Vector3(0.11f, 0.11f, 0.11f), sp.skin, false);
+        return pivot;
+    }
+
+    Transform MakeLeg(GameObject root, Vector3 hipPos, CharSpec sp, Color team)
+    {
+        Transform pivot = MakeLimb(root, hipPos, 0.75f, 0.11f, sp.skin);
+        Part(PrimitiveType.Cube, pivot, new Vector3(0f, -0.76f, 0.05f), new Vector3(0.15f, 0.09f, 0.3f), team, false);
+        return pivot;
+    }
+
+    StickFigure MakePlayer(string objName, Vector3 pos, int type, bool isP1)
+    {
+        CharSpec sp = SpecFor(type);
+        Color team = isP1 ? new Color(0f, 0.9f, 1f) : new Color(1f, 0.55f, 0.1f);
         StickFigure fig = new StickFigure();
         GameObject root = new GameObject(objName);
         root.transform.position = pos;
         fig.root = root;
         fig.lastPos = pos;
+        float w = sp.width;
 
-        GameObject body = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
-        body.transform.SetParent(root.transform);
-        body.transform.localPosition = new Vector3(0f, 1.15f, 0f);
-        body.transform.localScale = new Vector3(0.16f, 0.45f, 0.16f);
-        SetMat(body, color);
+        // Uniform: shorts + shirt + chest stripe
+        Part(PrimitiveType.Cube, root.transform, new Vector3(0f, 0.86f, 0f), new Vector3(0.36f * w, 0.34f, 0.26f), sp.accent);
+        Part(PrimitiveType.Cube, root.transform, new Vector3(0f, 1.24f, 0f), new Vector3(0.42f * w, 0.58f, 0.27f), sp.main);
+        Part(PrimitiveType.Cube, root.transform, new Vector3(0f, 1.38f, 0.001f), new Vector3(0.43f * w, 0.1f, 0.272f), sp.accent);
 
-        GameObject head = GameObject.CreatePrimitive(PrimitiveType.Sphere);
-        head.transform.SetParent(root.transform);
-        head.transform.localPosition = new Vector3(0f, 1.85f, 0f);
-        head.transform.localScale = new Vector3(0.42f, 0.42f, 0.42f);
-        fig.headMat = Mat(new Color(1f, 0.85f, 0.7f));
-        head.GetComponent<Renderer>().material = fig.headMat;
+        // Head, eyes, hair
+        GameObject head = Part(PrimitiveType.Sphere, root.transform, new Vector3(0f, 1.85f, 0f), new Vector3(0.42f, 0.42f, 0.42f), sp.skin);
+        fig.headMat = head.GetComponent<Renderer>().material;
+        Color eyeC = new Color(0.05f, 0.05f, 0.08f);
+        Part(PrimitiveType.Sphere, root.transform, new Vector3(-0.08f, 1.88f, 0.185f), new Vector3(0.05f, 0.07f, 0.03f), eyeC, false);
+        Part(PrimitiveType.Sphere, root.transform, new Vector3(0.08f, 1.88f, 0.185f), new Vector3(0.05f, 0.07f, 0.03f), eyeC, false);
+        Part(PrimitiveType.Sphere, root.transform, new Vector3(0f, 1.95f, -0.03f), new Vector3(0.45f, 0.3f, 0.45f), sp.hair);
+        if (type == 2) Part(PrimitiveType.Cube, root.transform, new Vector3(0f, 1.64f, -0.2f), new Vector3(0.34f, 0.55f, 0.1f), sp.hair);
+        if (type == 3) Part(PrimitiveType.Cylinder, root.transform, new Vector3(0f, 1.9f, 0f), new Vector3(0.44f, 0.045f, 0.44f), sp.accent, false);
+        if (type == 4)
+        {
+            for (int i = -1; i <= 1; i++)
+            {
+                GameObject spike = Part(PrimitiveType.Cube, root.transform, new Vector3(i * 0.11f, 2.13f, -0.02f), new Vector3(0.09f, 0.22f, 0.12f), sp.hair);
+                spike.transform.localRotation = Quaternion.Euler(0f, 0f, i * -18f);
+            }
+        }
 
-        fig.armL = MakeLimb(root, new Vector3(-0.22f, 1.5f, 0f), 0.65f, 0.09f, color);
-        fig.armR = MakeLimb(root, new Vector3(0.22f, 1.5f, 0f), 0.65f, 0.09f, color);
-        fig.legL = MakeLimb(root, new Vector3(-0.13f, 0.75f, 0f), 0.75f, 0.11f, new Color(0.2f, 0.2f, 0.25f));
-        fig.legR = MakeLimb(root, new Vector3(0.13f, 0.75f, 0f), 0.75f, 0.11f, new Color(0.2f, 0.2f, 0.25f));
+        // Arms and legs (TRICKSTER wears an asymmetric left sleeve)
+        fig.armL = MakeArm(root, new Vector3(-0.26f * w, 1.5f, 0f), sp, sp.asym ? sp.accent : sp.main, team);
+        fig.armR = MakeArm(root, new Vector3(0.26f * w, 1.5f, 0f), sp, sp.main, team);
+        fig.legL = MakeLeg(root, new Vector3(-0.13f * w, 0.75f, 0f), sp, team);
+        fig.legR = MakeLeg(root, new Vector3(0.13f * w, 0.75f, 0f), sp, team);
 
+        // Racket in the right hand
         GameObject handle = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
         handle.transform.SetParent(fig.armR);
         handle.transform.localPosition = new Vector3(0f, -0.8f, 0.05f);
@@ -417,8 +516,25 @@ public class BadmintonGame : MonoBehaviour
         return fig;
     }
 
+    void RebuildFigure(ref StickFigure fig, string objName, int type, bool isP1)
+    {
+        Vector3 pos = isP1 ? new Vector3(0f, 0f, -5f) : new Vector3(0f, 0f, 5f);
+        float phase = 0f;
+        if (fig != null && fig.root != null)
+        {
+            pos = fig.root.transform.position;
+            phase = fig.phase;
+            Destroy(fig.root);
+        }
+        fig = MakePlayer(objName, pos, type, isP1);
+        fig.phase = phase;
+        fig.lastPos = pos;
+    }
+
     float SwingDur(int t)
     {
+        if (t == 6) return 0.42f;
+        if (t == 7) return 0.50f;
         if (t == 1) return 0.34f;
         if (t == 2) return 0.40f;
         if (t == 3) return 0.45f;
@@ -513,7 +629,9 @@ public class BadmintonGame : MonoBehaviour
             float w = p < 0.6f ? 1f : 1f - (p - 0.6f) / 0.4f;
             float sx, sz = 0f, tw = 0f;
             int t = fig.swingType;
-            if (t == 1) { sx = Key4(p, 0.14f, 0.45f, -175f, -105f, 30f, 0f); tw = 24f; }
+            if (t == 6) { sx = Key4(p, 0.20f, 0.50f, -18f, -48f, -66f, 0f); tw = 6f; }
+            else if (t == 7) { sx = Key4(p, 0.18f, 0.50f, -30f, -88f, -125f, 0f); tw = 10f; }
+            else if (t == 1) { sx = Key4(p, 0.14f, 0.45f, -175f, -105f, 30f, 0f); tw = 24f; }
             else if (t == 2) { sx = Key4(p, 0.14f, 0.45f, -178f, -108f, 40f, 0f); tw = 28f; }
             else if (t == 3) { sx = Key4(p, 0.20f, 0.55f, -55f, -32f, -8f, 0f); tw = 8f; }
             else if (t == 4) { sx = Key4(p, 0.22f, 0.55f, -150f, -30f, -5f, 0f); tw = 14f; }
@@ -567,21 +685,17 @@ public class BadmintonGame : MonoBehaviour
 
     void SetCharType(int playerIdx, int type)
     {
-        Color[] headColors = new Color[6]
-        {
-            new Color(1f, 0.3f, 0.3f), new Color(0.3f, 1f, 0.5f), new Color(0.4f, 0.6f, 1f),
-            new Color(0.5f, 0.9f, 0.9f), new Color(0.9f, 0.4f, 1f), new Color(1f, 0.85f, 0.7f)
-        };
+        PlayClick();
         if (playerIdx == 0)
         {
             charType1 = type;
-            playerFig.headMat.color = headColors[type];
+            RebuildFigure(ref playerFig, "Player", type, true);
             message = "1P キャラ: " + charNames[type];
         }
         else
         {
             charType2 = type;
-            cpuFig.headMat.color = headColors[type];
+            RebuildFigure(ref cpuFig, "CPU", type, false);
             message = (twoPlayer ? "2P" : "CPU") + " キャラ: " + charNames[type];
         }
     }
@@ -592,12 +706,14 @@ public class BadmintonGame : MonoBehaviour
         {
             if (awakenTime1 > 0f || awakenCool1 > 0f) return;
             awakenTime1 = 12f;
+            PlayClip(clipSpecial, 0.45f);
             message = reason + " 1P覚醒！";
         }
         else
         {
             if (awakenTime2 > 0f || awakenCool2 > 0f) return;
             awakenTime2 = 12f;
+            PlayClip(clipSpecial, 0.45f);
             message = reason + (twoPlayer ? " 2P覚醒！" : " CPU覚醒！");
         }
     }
@@ -646,7 +762,7 @@ public class BadmintonGame : MonoBehaviour
             inStartScreen = false;
             ResetMatch();
         }
-        if (Input.GetKeyDown(KeyCode.Alpha2) && !twoPlayer)
+        if (Input.GetKeyDown(KeyCode.Alpha2) && false)
         {
             twoPlayer = true;
             inStartScreen = false;
@@ -656,11 +772,7 @@ public class BadmintonGame : MonoBehaviour
         // Esc returns to the start screen
         if (Input.GetKeyDown(KeyCode.Escape) && !inStartScreen)
         {
-            inStartScreen = true;
-            flying = false;
-            message = "";
-            onlineMatch = false;
-            if (shuttle != null) shuttle.SetActive(true);
+            GoToTitle();
         }
 
         // Start screen: freeze the match until a mode is chosen
@@ -689,9 +801,21 @@ public class BadmintonGame : MonoBehaviour
         AnimateFigure(playerFig, 1f);
         AnimateFigure(cpuFig, -1f);
         ApplyChargePose(playerFig, chargeType1 >= 0, shownType1);
+        if (!flying) ApplyServePose(myServe ? playerFig : cpuFig);
         ApplyChargePose(cpuFig, chargeType2 >= 0, shownType2);
+        if (serveWait) ApplyServePose(serverIsP1 ? playerFig : cpuFig);
         UpdateCharge();
         MoveShuttle();
+    }
+
+    void GoToTitle()
+    {
+        PlayClick();
+        inStartScreen = true;
+        flying = false;
+        message = "";
+        onlineMatch = false;
+        if (shuttle != null) shuttle.SetActive(true);
     }
 
     void ResetMatch()
@@ -728,9 +852,13 @@ public class BadmintonGame : MonoBehaviour
         rallyHits = 0;
         specialThreat = -1;
         gameOver = false;
-        message = twoPlayer ? "2人対戦スタート！" : "";
+        message = "";
+        PlayClip(clipWhistle, 0.7f);
         serveTimer = 1f;
+        serverIsP1 = true;
+        serveWait = true;
         flying = false;
+        PlaceServePositions(true);
     }
 
     float DashSpeed(ref float stamina, ref bool locked, bool dashHeld, float regenMul)
@@ -790,7 +918,7 @@ public class BadmintonGame : MonoBehaviour
         Vector3 target = new Vector3(homeX, 0f, 5f);
         if (flying && !toPlayerSide)
         {
-            if (flyTime < cpuReactDelay)
+            if (flyTime < cpuReactDelay + CpuLevelReactAdd())
             {
                 // Fooled by a feint: CPU reacts late and stays put
                 target = pos;
@@ -812,7 +940,7 @@ public class BadmintonGame : MonoBehaviour
             else if (shownType1 == 1) guessZ = 4.2f;
             target = new Vector3(playerFig.root.transform.position.x * 0.6f, 0f, guessZ);
         }
-        float spd = (awakenTime2 > 0f ? cpuSpeed * 1.2f : cpuSpeed) * MoveMul(charType2);
+        float spd = (awakenTime2 > 0f ? cpuSpeed * 1.2f : cpuSpeed) * MoveMul(charType2) * CpuLevelSpeedMul();
         pos = Vector3.MoveTowards(pos, target, spd * Time.deltaTime);
         pos.x = Mathf.Clamp(pos.x, -4.3f, 4.3f);
         pos.z = Mathf.Clamp(pos.z, 0.4f, 14f);
@@ -1054,7 +1182,11 @@ public class BadmintonGame : MonoBehaviour
 
     void TryHit(bool isPlayer1, int shotType, float power)
     {
-        if (!flying) return;
+        if (!flying)
+        {
+            if (serveWait) TryServe(isPlayer1, shotType);
+            return;
+        }
         Vector3 pos = shuttle.transform.position;
         if (isPlayer1)
         {
@@ -1092,15 +1224,114 @@ public class BadmintonGame : MonoBehaviour
         }
     }
 
+    void TryServe(bool isPlayer1, int shotType)
+    {
+        if (isPlayer1 != serverIsP1) return;
+        serveSwingOverride = shotType == 3 ? 6 : 7;
+        float aim = 0f;
+        if (isPlayer1) aim = P1AimX();
+        else
+        {
+            if (Input.GetKey(KeyCode.LeftArrow)) aim = -1f;
+            if (Input.GetKey(KeyCode.RightArrow)) aim = 1f;
+        }
+        serveWait = false;
+        SetServeTarget(shotType, aim, isPlayer1);
+        SendTo(!isPlayer1, shotType, 0.3f, aim, shotType == 3 ? -0.5f : 0.6f, 100f);
+    }
+
+    void DoServe(int shotType)
+    {
+        serveSwingOverride = shotType == 3 ? 6 : 7;
+        serveWait = false;
+        SetServeTarget(shotType, 0f, serverIsP1);
+        SendTo(!serverIsP1, shotType, 0.3f, 0f, shotType == 3 ? -0.5f : 0.6f, 100f);
+    }
+
+    void DoOnlineServe(int shotType)
+    {
+        myServe = false;
+        serveSwingOverride = shotType == 3 ? 6 : 7;
+        SetServeTarget(shotType, P1AimX(), true);
+        SendTo(false, shotType, 0.3f, P1AimX(), shotType == 3 ? -0.5f : 0.6f, 100f);
+    }
+
+    void PlaceServePositions(bool p1Serves)
+    {
+        int serverScore = p1Serves ? playerScore : cpuScore;
+        float sx = ((serverScore % 2 == 0) ? 1f : -1f) * 0.9f * (p1Serves ? 1f : -1f);
+        StickFigure sf = p1Serves ? playerFig : cpuFig;
+        sf.root.transform.position = new Vector3(sx, 0f, p1Serves ? -6.5f : 6.5f);
+        StickFigure rf = p1Serves ? cpuFig : playerFig;
+        rf.root.transform.position = new Vector3(-sx, 0f, p1Serves ? 3.4f : -3.4f);
+    }
+
+    void PlaceOnlineServePositions()
+    {
+        if (myServe)
+        {
+            float sx = (playerScore % 2 == 0) ? 0.9f : -0.9f;
+            playerFig.root.transform.position = new Vector3(sx, 0f, -6.5f);
+        }
+        else
+        {
+            float oppSx = (cpuScore % 2 == 0) ? -0.9f : 0.9f;
+            playerFig.root.transform.position = new Vector3(-oppSx, 0f, -3.4f);
+        }
+    }
+
+    void SetServeTarget(int shotType, float aim, bool serverP1)
+    {
+        float serverX = (serverP1 ? playerFig : cpuFig).root.transform.position.x;
+        float diag = serverX > 0.05f ? -1f : 1f;
+        float tx;
+        if (Mathf.Abs(aim) > 0.3f) tx = Mathf.Sign(aim) * Random.Range(2.6f, 3.9f);
+        else tx = diag * Random.Range(0.5f, 3.0f);
+        float tz = shotType == 3 ? Random.Range(2.15f, 2.8f) : Random.Range(6.0f, 6.8f);
+        serveTargetX = tx + Random.Range(-0.25f, 0.25f);
+        serveTargetZ = tz + Random.Range(-0.2f, 0.2f);
+        serveTargetActive = true;
+    }
+
+    bool ServeLandingValid()
+    {
+        float az = Mathf.Abs(flyTarget.z);
+        bool zOk = az >= 1.9f && az <= 7.05f;
+        bool xOk = flyTarget.x * lastServeServerX <= 0.3f;
+        return zOk && xOk;
+    }
+
+    float CpuLevelSpeedMul()
+    {
+        return cpuLevel == 0 ? 0.82f : (cpuLevel == 2 ? 1.18f : 1f);
+    }
+
+    float CpuLevelReactAdd()
+    {
+        return cpuLevel == 0 ? 0.14f : (cpuLevel == 2 ? -0.05f : 0f);
+    }
+
+    void ApplyServePose(StickFigure fig)
+    {
+        fig.armR.rotation = Quaternion.Euler(-38f, 0f, 0f);
+    }
+
     void MoveShuttle()
     {
         if (!flying)
         {
             landingMarker.SetActive(false);
-            serveTimer -= Time.deltaTime;
-            if (serveTimer <= 0f)
+            if (serveWait)
             {
-                SendTo(true, 0, 0f, 0f, 0f, 100f);
+                StickFigure serverFig = serverIsP1 ? playerFig : cpuFig;
+                Vector3 hand = serverFig.root.transform.position + new Vector3(0f, 1.05f, serverIsP1 ? 0.5f : -0.5f);
+                shuttle.transform.position = hand;
+                shadow.transform.position = new Vector3(hand.x, 0.06f, hand.z);
+                if (!serverIsP1 && !twoPlayer)
+                {
+                    serveTimer -= Time.deltaTime;
+                    if (serveTimer <= 0f) DoServe(Random.value < 0.35f ? 3 : 0);
+                }
             }
             return;
         }
@@ -1214,32 +1445,45 @@ public class BadmintonGame : MonoBehaviour
             int streakNow = scorer == 0 ? pointStreak1 : pointStreak2;
             if (streakNow >= 3) Awaken(scorer, "3連続得点！");
             if (rallyHits >= 10) Awaken(scorer, "ロングラリー制覇！");
+            lastRallyHits = rallyHits;
             rallyHits = 0;
             specialThreat = -1;
             ResetRallyCombos();
-            if (toPlayerSide)
+            bool p1Scores = !toPlayerSide;
+            bool fault = false;
+            if (lastServeWasServe)
             {
-                cpuScore++;
-                message = twoPlayer ? "2Pの点！" : "CPUの点！";
+                lastServeWasServe = false;
+                if (!ServeLandingValid()) { p1Scores = !p1Scores; fault = true; }
+            }
+            if (p1Scores)
+            {
+                playerScore++;
+                message = (fault ? "サーブミス！ " : "") + (twoPlayer ? "1Pの点！" : "あなたの点！");
             }
             else
             {
-                playerScore++;
-                message = twoPlayer ? "1Pの点！" : "あなたの点！";
+                cpuScore++;
+                message = (fault ? "サーブミス！ " : "") + (twoPlayer ? "2Pの点！" : "CPUの点！");
             }
-            if (playerScore >= 5 || cpuScore >= 5)
+            if (playerScore >= winScore || cpuScore >= winScore)
             {
                 gameOver = true;
+                RecordResult(playerScore >= winScore);
                 if (twoPlayer)
                 {
-                    message = playerScore >= 5 ? "1Pの勝ち！ Rで再戦" : "2Pの勝ち！ Rで再戦";
+                    message = playerScore >= winScore ? "1Pの勝ち！ Rで再戦" : "2Pの勝ち！ Rで再戦";
                 }
                 else
                 {
-                    message = playerScore >= 5 ? "勝ち！ Rで再戦" : "負け… Rで再戦";
+                    message = playerScore >= winScore ? "勝ち！ Rで再戦" : "負け… Rで再戦";
                 }
             }
-            serveTimer = 1.5f;
+            serveTimer = 1.2f;
+            serverIsP1 = p1Scores;
+            serveWait = !gameOver;
+            PlayPointSound(gameOver);
+            if (!gameOver) PlaceServePositions(serverIsP1);
         }
     }
 
@@ -1267,13 +1511,17 @@ public class BadmintonGame : MonoBehaviour
     // shooterStamina affects accuracy (PHASE 1: stamina-based scatter)
     void SendTo(bool toPlayer, int shotType, float power, float aim, float aimF, float shooterStamina)
     {
+        lastServeWasServe = false;
         flyStart = shuttle.transform.position;
         StickFigure hitterFig = toPlayer ? cpuFig : playerFig;
         StickFigure receiverFig = toPlayer ? playerFig : cpuFig;
         bool backhandHit = flyStart.x < hitterFig.root.transform.position.x - 0.45f;
-        StartSwing(hitterFig, shotType, backhandHit);
-        if (DistanceXZ(flyStart, hitterFig.root.transform.position) > 1.6f || shotType == 3) hitterFig.lungeT = 0f;
+        int swingType = serveSwingOverride >= 0 ? serveSwingOverride : shotType;
+        StartSwing(hitterFig, swingType, backhandHit);
+        if (serveSwingOverride < 0 && (DistanceXZ(flyStart, hitterFig.root.transform.position) > 1.6f || shotType == 3)) hitterFig.lungeT = 0f;
+        serveSwingOverride = -1;
         receiverFig.splitT = 0f;
+        PlayHitSound(shotType, swingType);
         toPlayerSide = toPlayer;
         float dirSign = toPlayer ? -1f : 1f;
         bool spMax = pendingSpecialMax;
@@ -1326,6 +1574,14 @@ public class BadmintonGame : MonoBehaviour
         targetZ = dirSign * Mathf.Clamp(scatteredZ, 0.6f, 6.8f);
 
         flyTarget = new Vector3(targetX, 0.2f, targetZ);
+        if (serveTargetActive)
+        {
+            serveTargetActive = false;
+            flyTarget = new Vector3(serveTargetX, 0.2f, dirSign * serveTargetZ);
+            lastServeWasServe = true;
+            lastServeServerX = hitterFig.root.transform.position.x;
+        }
+        expectServe = false;
         flyTime = 0f;
         featherMat.color = Color.white;
 
@@ -1411,6 +1667,13 @@ public class BadmintonGame : MonoBehaviour
         {
             cpuWillMiss = false;
         }
+
+        // CPU difficulty: a weak CPU misses more, a strong CPU recovers would-be misses
+        if (!toPlayer && !twoPlayer)
+        {
+            if (cpuLevel == 0 && !cpuWillMiss && Random.value < 0.22f) cpuWillMiss = true;
+            else if (cpuLevel == 2 && cpuWillMiss && Random.value < 0.5f) cpuWillMiss = false;
+        }
         flying = true;
 
         // Online: publish this shot so the opponent's client can replay it mirrored
@@ -1427,6 +1690,18 @@ public class BadmintonGame : MonoBehaviour
         return Mathf.Sqrt(dx * dx + dz * dz);
     }
 
+    string RoomSessionName()
+    {
+        string s = (roomCode == null ? "" : roomCode).Trim().ToLower();
+        System.Text.StringBuilder sb = new System.Text.StringBuilder();
+        foreach (char c in s)
+        {
+            if ((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')) sb.Append(c);
+        }
+        string cleaned = sb.ToString();
+        return cleaned.Length > 0 ? cleaned : "room1";
+    }
+
     async void StartOnline()
     {
         if (runner != null) return;
@@ -1437,7 +1712,7 @@ public class BadmintonGame : MonoBehaviour
         StartGameResult result = await runner.StartGame(new StartGameArgs
         {
             GameMode = GameMode.Shared,
-            SessionName = "room1",
+            SessionName = RoomSessionName(),
             SceneManager = sceneManager
         });
         if (!result.Ok)
@@ -1568,6 +1843,8 @@ public class BadmintonGame : MonoBehaviour
             flying = false;
             myServe = iAmP1;
             serveTimer = 1.5f;
+            expectServe = !iAmP1;
+            PlaceOnlineServePositions();
             message = "オンライン対戦！ あなたは" + (iAmP1 ? "1P" : "2P");
         }
         if (gameOver)
@@ -1587,15 +1864,20 @@ public class BadmintonGame : MonoBehaviour
             phantomActive = false;
             mirageActive = false;
             landingMarker.SetActive(false);
-            if (playerScore >= 5 || cpuScore >= 5)
+            if (playerScore >= winScore || cpuScore >= winScore)
             {
                 gameOver = true;
-                message = playerScore >= 5 ? "あなたの勝ち！ Rで再戦" : "相手の勝ち… Rで再戦";
+                RecordResult(playerScore >= winScore);
+                message = playerScore >= winScore ? "あなたの勝ち！ Rで再戦" : "相手の勝ち… Rで再戦";
                 return;
             }
-            message = iScored ? "あなたの点！" : "相手の点！";
+            message = lastPointWasFault ? "サーブミス！ " + (iScored ? "あなたの点！" : "相手の点！") : (iScored ? "あなたの点！" : "相手の点！");
+            lastPointWasFault = false;
             myServe = iScored;
             serveTimer = 1.5f;
+            expectServe = !iScored;
+            PlayPointSound(playerScore >= winScore || cpuScore >= winScore);
+            PlaceOnlineServePositions();
         }
 
         // Incoming shot event from the opponent: replay the flight mirrored
@@ -1608,19 +1890,20 @@ public class BadmintonGame : MonoBehaviour
             }
         }
 
-        // I serve the next rally (the point winner serves)
+        // I serve the next rally (the point winner serves): a shot input serves
         if (myServe && !flying)
         {
-            serveTimer -= Time.deltaTime;
-            if (serveTimer <= 0f)
-            {
-                myServe = false;
-                SendTo(false, 0, 0f, 0f, 0f, 100f);
-            }
+            if (Input.GetKeyDown(KeyCode.Space) || touchDown[0]) DoOnlineServe(0);
+            else if (Input.GetKeyDown(KeyCode.X) || touchDown[1]) DoOnlineServe(1);
+            else if (Input.GetKeyDown(KeyCode.C) || touchDown[3]) DoOnlineServe(3);
         }
 
         if (!flying)
         {
+            StickFigure sFig = myServe ? playerFig : cpuFig;
+            Vector3 hand = sFig.root.transform.position + new Vector3(0f, 1.05f, myServe ? 0.5f : -0.5f);
+            shuttle.transform.position = hand;
+            shadow.transform.position = new Vector3(hand.x, 0.06f, hand.z);
             landingMarker.SetActive(false);
             return;
         }
@@ -1680,11 +1963,26 @@ public class BadmintonGame : MonoBehaviour
             landingMarker.SetActive(false);
             if (toPlayerSide)
             {
-                // I could not return it, so the opponent scores. The receiver judges the point.
+                // The receiver judges the point (a serve fault gives it to me instead)
                 int s1 = netSync.ScoreP1;
                 int s2 = netSync.ScoreP2;
-                if (myAbs == 1) s2++; else s1++;
-                netSync.PublishPoint(s1, s2, myAbs == 1 ? 2 : 1);
+                bool fault = false;
+                if (lastServeWasServe)
+                {
+                    lastServeWasServe = false;
+                    fault = !ServeLandingValid();
+                }
+                if (fault)
+                {
+                    lastPointWasFault = true;
+                    if (myAbs == 1) s1++; else s2++;
+                    netSync.PublishPoint(s1, s2, myAbs);
+                }
+                else
+                {
+                    if (myAbs == 1) s2++; else s1++;
+                    netSync.PublishPoint(s1, s2, myAbs == 1 ? 2 : 1);
+                }
             }
             // If it was my own shot flying out, the opponent judges on their side.
         }
@@ -1702,6 +2000,12 @@ public class BadmintonGame : MonoBehaviour
         flyArc = netSync.ShotArc;
         flyTime = 0f;
         toPlayerSide = true;
+        if (expectServe)
+        {
+            expectServe = false;
+            lastServeWasServe = true;
+            lastServeServerX = oppPos.x;
+        }
         phantomActive = type == 4;
         phantomSwitched = false;
         mirageActive = type == 5;
@@ -1717,6 +2021,133 @@ public class BadmintonGame : MonoBehaviour
         shuttle.transform.position = flyStart;
         prevShuttlePos = flyStart;
         flying = true;
+    }
+
+    // ---------- Stadium (visual only; court, camera and gameplay untouched) ----------
+    Material MatUnlit(Color c)
+    {
+        Shader sh = Shader.Find("Universal Render Pipeline/Unlit");
+        if (sh == null) sh = Shader.Find("Unlit/Color");
+        Material m = sh != null ? new Material(sh) : Mat(c);
+        m.color = c;
+        return m;
+    }
+
+    GameObject Deco(PrimitiveType pt, Vector3 pos, Vector3 scale, Color c, bool unlit = false, bool shadow = false)
+    {
+        GameObject go = GameObject.CreatePrimitive(pt);
+        go.transform.position = pos;
+        go.transform.localScale = scale;
+        Renderer rend = go.GetComponent<Renderer>();
+        rend.material = unlit ? MatUnlit(c) : Mat(c);
+        if (!shadow)
+        {
+            rend.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+        }
+        go.isStatic = true;
+        return go;
+    }
+
+    void BuildStadium()
+    {
+        Random.InitState(20261130);
+        Color wallC = new Color(0.07f, 0.09f, 0.18f);
+        Color standC = new Color(0.10f, 0.12f, 0.26f);
+        Color silver = new Color(0.55f, 0.6f, 0.7f);
+        Color led = new Color(0.2f, 0.8f, 1f);
+        Color[] seatPalette = new Color[]
+        {
+            new Color(0.7f, 0.18f, 0.22f), new Color(0.18f, 0.4f, 0.85f), new Color(0.12f, 0.62f, 0.58f),
+            new Color(0.8f, 0.55f, 0.18f), new Color(0.55f, 0.6f, 0.7f), new Color(0.45f, 0.28f, 0.75f)
+        };
+        Color[] crowdPalette = new Color[]
+        {
+            new Color(0.9f, 0.3f, 0.3f), new Color(0.3f, 0.5f, 0.95f), new Color(0.95f, 0.8f, 0.3f),
+            new Color(0.35f, 0.85f, 0.5f), new Color(0.9f, 0.9f, 0.92f), new Color(0.6f, 0.4f, 0.9f),
+            new Color(0.95f, 0.55f, 0.25f), new Color(0.4f, 0.75f, 0.9f)
+        };
+
+        // Apron floor + enclosing walls
+        Deco(PrimitiveType.Cube, new Vector3(0f, -0.06f, 0f), new Vector3(48f, 0.1f, 42f), new Color(0.13f, 0.15f, 0.23f), false, true);
+        Deco(PrimitiveType.Cube, new Vector3(0f, 6f, 20f), new Vector3(48f, 12f, 0.6f), wallC);
+        Deco(PrimitiveType.Cube, new Vector3(-17f, 6f, 0f), new Vector3(0.6f, 12f, 42f), wallC);
+        Deco(PrimitiveType.Cube, new Vector3(17f, 6f, 0f), new Vector3(0.6f, 12f, 42f), wallC);
+
+        // Stands: 4 tiers on the far side and both sides, with seat strips and a crowd
+        for (int i = 0; i < 4; i++)
+        {
+            float h = 0.9f * (i + 1);
+            float z = 14.6f + 1.15f * i;
+            Deco(PrimitiveType.Cube, new Vector3(0f, h / 2f, z), new Vector3(30f, h, 1.15f), standC, false, true);
+            Deco(PrimitiveType.Cube, new Vector3(0f, h + 0.05f, z - 0.3f), new Vector3(30f, 0.1f, 0.5f), seatPalette[i % seatPalette.Length]);
+            for (float x = -14.2f; x <= 14.2f; x += 1.05f)
+            {
+                if (Random.value < 0.35f) continue;
+                Color cc = crowdPalette[Random.Range(0, crowdPalette.Length)];
+                Deco(PrimitiveType.Cube, new Vector3(x + Random.Range(-0.15f, 0.15f), h + 0.3f, z + 0.12f), new Vector3(0.34f, 0.55f, 0.3f), cc);
+            }
+            for (int sgn = -1; sgn <= 1; sgn += 2)
+            {
+                float sx = sgn * (11.4f + 1.15f * i);
+                Deco(PrimitiveType.Cube, new Vector3(sx, h / 2f, 0f), new Vector3(1.15f, h, 24f), standC, false, true);
+                Deco(PrimitiveType.Cube, new Vector3(sx - sgn * 0.3f, h + 0.05f, 0f), new Vector3(0.5f, 0.1f, 24f), seatPalette[(i + 2) % seatPalette.Length]);
+                for (float zz = -11.2f; zz <= 11.2f; zz += 1.05f)
+                {
+                    if (Random.value < 0.35f) continue;
+                    Color cc = crowdPalette[Random.Range(0, crowdPalette.Length)];
+                    Deco(PrimitiveType.Cube, new Vector3(sx + sgn * 0.12f, h + 0.3f, zz + Random.Range(-0.15f, 0.15f)), new Vector3(0.3f, 0.55f, 0.34f), cc);
+                }
+            }
+        }
+        // Railings + LED strips on the stands
+        Deco(PrimitiveType.Cube, new Vector3(0f, 1.15f, 13.95f), new Vector3(30f, 0.08f, 0.08f), silver);
+        Deco(PrimitiveType.Cube, new Vector3(0f, 4.85f, 18.9f), new Vector3(31f, 0.14f, 0.14f), led, true);
+        Deco(PrimitiveType.Cube, new Vector3(-15.6f, 4.85f, 0f), new Vector3(0.14f, 0.14f, 25f), led, true);
+        Deco(PrimitiveType.Cube, new Vector3(15.6f, 4.85f, 0f), new Vector3(0.14f, 0.14f, 25f), led, true);
+
+        // Big LED screen on the far wall
+        Deco(PrimitiveType.Cube, new Vector3(0f, 8.2f, 19.6f), new Vector3(11f, 5f, 0.4f), new Color(0.02f, 0.02f, 0.03f));
+        Deco(PrimitiveType.Cube, new Vector3(0f, 8.2f, 19.35f), new Vector3(10.2f, 4.2f, 0.1f), new Color(0.25f, 0.75f, 1f), true);
+        Deco(PrimitiveType.Cube, new Vector3(0f, 8.2f, 19.28f), new Vector3(6.5f, 2.4f, 0.05f), new Color(0.85f, 0.95f, 1f), true);
+
+        // Courtside ad boards
+        Color[] adPalette = new Color[]
+        {
+            new Color(0.1f, 0.75f, 0.95f), new Color(0.95f, 0.95f, 0.97f),
+            new Color(1f, 0.55f, 0.15f), new Color(0.55f, 0.3f, 0.95f)
+        };
+        int adIdx = 0;
+        for (float z = -10f; z <= 10f; z += 5f)
+        {
+            for (int sgn = -1; sgn <= 1; sgn += 2)
+            {
+                Deco(PrimitiveType.Cube, new Vector3(sgn * 6.4f, 0.48f, z), new Vector3(0.25f, 0.95f, 4f), adPalette[adIdx % adPalette.Length], true);
+                adIdx++;
+            }
+        }
+
+        // Umpire chair beside the net
+        Deco(PrimitiveType.Cube, new Vector3(5.8f, 1.4f, 0f), new Vector3(0.35f, 2.8f, 0.35f), new Color(0.3f, 0.33f, 0.4f), false, true);
+        Deco(PrimitiveType.Cube, new Vector3(5.8f, 2.9f, 0f), new Vector3(1f, 0.16f, 1f), new Color(0.1f, 0.14f, 0.3f));
+        Deco(PrimitiveType.Cube, new Vector3(6.25f, 3.5f, 0f), new Vector3(0.14f, 1.1f, 1f), new Color(0.1f, 0.14f, 0.3f));
+        Deco(PrimitiveType.Cube, new Vector3(5.35f, 0.8f, 0f), new Vector3(0.5f, 0.08f, 0.7f), silver);
+        Deco(PrimitiveType.Cube, new Vector3(5.35f, 1.6f, 0f), new Vector3(0.5f, 0.08f, 0.7f), silver);
+
+        // Player benches
+        for (int sgn = -1; sgn <= 1; sgn += 2)
+        {
+            Deco(PrimitiveType.Cube, new Vector3(sgn * 6.3f, 0.5f, -4.5f), new Vector3(0.55f, 0.14f, 2.6f), new Color(0.12f, 0.16f, 0.32f));
+            Deco(PrimitiveType.Cube, new Vector3(sgn * 6.3f, 0.22f, -5.5f), new Vector3(0.45f, 0.45f, 0.18f), new Color(0.2f, 0.22f, 0.3f));
+            Deco(PrimitiveType.Cube, new Vector3(sgn * 6.3f, 0.22f, -3.5f), new Vector3(0.45f, 0.45f, 0.18f), new Color(0.2f, 0.22f, 0.3f));
+        }
+
+        // Ceiling, beams and light panels
+        Deco(PrimitiveType.Cube, new Vector3(0f, 13f, 0f), new Vector3(48f, 0.3f, 42f), new Color(0.04f, 0.05f, 0.09f));
+        for (float z = -12f; z <= 12f; z += 8f)
+            Deco(PrimitiveType.Cube, new Vector3(0f, 12.6f, z), new Vector3(48f, 0.5f, 0.8f), new Color(0.16f, 0.18f, 0.24f));
+        for (float x = -6f; x <= 6f; x += 6f)
+            for (float z = -8f; z <= 8f; z += 8f)
+                Deco(PrimitiveType.Cube, new Vector3(x, 12.75f, z), new Vector3(3.2f, 0.12f, 1.4f), new Color(0.95f, 0.98f, 1f), true);
     }
 
     // ---------- Dedicated UI (code-built styles, no assets) ----------
@@ -1858,7 +2289,7 @@ public class BadmintonGame : MonoBehaviour
 
     void DrawTouchControls()
     {
-        if (inStartScreen) return;
+        if (inStartScreen || gameOver) return;
         if (!Input.touchSupported && !Application.isEditor) return;
 
         // Joystick (bottom left)
@@ -1885,6 +2316,234 @@ public class BadmintonGame : MonoBehaviour
         DrawTouchButton(5, "ミラージュ", spReady ? new Color(0.3f, 1f, 0.6f) : dim, touchHeld[5]);
     }
 
+    // ---------- Sound (synthesized in code, no audio files) ----------
+    private AudioSource audioSrc;
+    private AudioClip clipHit, clipSmash, clipSoft, clipSpecial, clipScore, clipWin, clipClick;
+    private AudioSource bgmSrc;
+    private AudioClip clipBgm, clipWhistle;
+    private float bgmVol = 0.6f;
+    private float sfxVol = 0.9f;
+    private int cpuLevel = 1; // 0=weak, 1=normal, 2=strong
+    private int winScore = 5;
+    private string roomCode = "room1";
+    private int cpuWins = 0, cpuLosses = 0, onlineWins = 0, onlineLosses = 0;
+    private int lastRallyHits = 0;
+    private AudioClip clipCheer;
+    private GUIStyle textFieldStyle;
+
+    AudioClip Synth(string clipName, float dur, System.Func<float, System.Random, float> fn)
+    {
+        int sr = 22050;
+        int n = Mathf.Max(1, (int)(sr * dur));
+        AudioClip clip = AudioClip.Create(clipName, n, 1, sr, false);
+        float[] data = new float[n];
+        System.Random rng = new System.Random(12345);
+        for (int i = 0; i < n; i++) data[i] = Mathf.Clamp(fn(i / (float)sr, rng), -1f, 1f);
+        clip.SetData(data, 0);
+        return clip;
+    }
+
+    void InitAudio()
+    {
+        bgmVol = PlayerPrefs.GetFloat("bgmVol", 0.6f);
+        sfxVol = PlayerPrefs.GetFloat("sfxVol", 0.9f);
+        cpuLevel = PlayerPrefs.GetInt("cpuLevel", 1);
+        winScore = PlayerPrefs.GetInt("winScore", 5);
+        roomCode = PlayerPrefs.GetString("roomCode", "room1");
+        cpuWins = PlayerPrefs.GetInt("recCpuW", 0);
+        cpuLosses = PlayerPrefs.GetInt("recCpuL", 0);
+        onlineWins = PlayerPrefs.GetInt("recOnW", 0);
+        onlineLosses = PlayerPrefs.GetInt("recOnL", 0);
+        audioSrc = gameObject.AddComponent<AudioSource>();
+        audioSrc.playOnAwake = false;
+        clipHit = Synth("hit", 0.10f, (t, r) => (float)((r.NextDouble() * 2.0 - 1.0) * 0.5 + System.Math.Sin(2.0 * System.Math.PI * 170.0 * t) * 0.7) * (float)System.Math.Exp(-t * 40f));
+        clipSmash = Synth("smash", 0.16f, (t, r) => (float)((r.NextDouble() * 2.0 - 1.0) * 0.8 + System.Math.Sin(2.0 * System.Math.PI * 110.0 * t) * 0.9) * (float)System.Math.Exp(-t * 26f));
+        clipSoft = Synth("soft", 0.07f, (t, r) => (float)(System.Math.Sin(2.0 * System.Math.PI * 320.0 * t) * 0.55 + (r.NextDouble() * 2.0 - 1.0) * 0.12) * (float)System.Math.Exp(-t * 50f));
+        clipSpecial = Synth("special", 0.30f, (t, r) => (float)System.Math.Sin(2.0 * System.Math.PI * (280.0 + 1500.0 * t) * t) * (1f - t / 0.30f) * 0.5f);
+        clipScore = Synth("score", 0.24f, (t, r) => (float)System.Math.Sin(2.0 * System.Math.PI * (t < 0.11f ? 660.0 : 990.0) * t) * 0.45f * (float)System.Math.Exp(-t * 6f));
+        clipWin = Synth("win", 0.55f, (t, r) =>
+        {
+            double[] notes = new double[4] { 523.0, 659.0, 784.0, 1047.0 };
+            int idx = Mathf.Min(3, (int)(t / 0.13f));
+            float lt = t - idx * 0.13f;
+            return (float)System.Math.Sin(2.0 * System.Math.PI * notes[idx] * lt) * 0.45f * (float)System.Math.Exp(-lt * 9f);
+        });
+        clipClick = Synth("click", 0.05f, (t, r) => (float)System.Math.Sin(2.0 * System.Math.PI * 880.0 * t) * 0.35f * (float)System.Math.Exp(-t * 60f));
+        clipWhistle = Synth("whistle", 0.4f, (t, r) =>
+        {
+            double env = System.Math.Min(1.0, t * 18.0) * System.Math.Min(1.0, (0.4 - t) * 9.0);
+            double wob = 1.0 + 0.25 * System.Math.Sin(2.0 * System.Math.PI * 28.0 * t);
+            return (float)((System.Math.Sin(2.0 * System.Math.PI * 2350.0 * t) * 0.55 + (r.NextDouble() * 2.0 - 1.0) * 0.3) * env * wob);
+        });
+        clipBgm = Synth("bgm", 8f, (t, r) =>
+        {
+            double[] roots = new double[4] { 110.0, 87.31, 130.81, 98.0 };
+            double[][] chords = new double[4][]
+            {
+                new double[3] { 220.0, 261.63, 329.63 },
+                new double[3] { 174.61, 220.0, 261.63 },
+                new double[3] { 164.81, 196.0, 261.63 },
+                new double[3] { 196.0, 246.94, 293.66 }
+            };
+            int bar = Mathf.Min(3, (int)(t / 2.0));
+            double lt = t - bar * 2.0;
+            double beat = lt % 0.5;
+            double val = 0.0;
+            val += System.Math.Sin(2.0 * System.Math.PI * roots[bar] * t) * 0.40 * System.Math.Exp(-beat * 5.0);
+            double padEnv = System.Math.Sin(System.Math.PI * lt / 2.0);
+            for (int i = 0; i < 3; i++) val += System.Math.Sin(2.0 * System.Math.PI * chords[bar][i] * t) * 0.07 * padEnv;
+            int step = (int)(lt / 0.25);
+            double st = lt % 0.25;
+            val += System.Math.Sin(2.0 * System.Math.PI * chords[bar][step % 3] * 2.0 * t) * 0.13 * System.Math.Exp(-st * 12.0);
+            if (step % 2 == 1) val += (r.NextDouble() * 2.0 - 1.0) * 0.05 * System.Math.Exp(-st * 30.0);
+            return (float)val;
+        });
+        bgmSrc = gameObject.AddComponent<AudioSource>();
+        bgmSrc.playOnAwake = false;
+        bgmSrc.loop = true;
+        bgmSrc.clip = clipBgm;
+        bgmSrc.volume = bgmVol * 0.5f;
+        bgmSrc.Play();
+        clipCheer = MakeCheer();
+    }
+
+    AudioClip MakeCheer()
+    {
+        int sr = 22050;
+        float dur = 1.1f;
+        int n = (int)(sr * dur);
+        AudioClip clip = AudioClip.Create("cheer", n, 1, sr, false);
+        float[] data = new float[n];
+        System.Random rng = new System.Random(777);
+        float lp = 0f;
+        for (int i = 0; i < n; i++)
+        {
+            float t = i / (float)sr;
+            float env = Mathf.Min(1f, t * 6f) * Mathf.Min(1f, (dur - t) * 2.2f);
+            float wob = 0.75f + 0.25f * Mathf.Sin(2f * Mathf.PI * 2.3f * t) * Mathf.Sin(2f * Mathf.PI * 0.7f * t);
+            float noise = (float)(rng.NextDouble() * 2.0 - 1.0);
+            lp += 0.18f * (noise - lp);
+            data[i] = Mathf.Clamp(lp * 2.4f * env * wob, -1f, 1f);
+        }
+        clip.SetData(data, 0);
+        return clip;
+    }
+
+    void ApplyVolumes()
+    {
+        if (bgmSrc != null) bgmSrc.volume = bgmVol * 0.5f;
+    }
+
+    void PlayClip(AudioClip c, float vol)
+    {
+        if (audioSrc != null && c != null) audioSrc.PlayOneShot(c, vol * sfxVol);
+    }
+
+    void PlayHitSound(int shotType, int swingType)
+    {
+        if (swingType == 6 || swingType == 7) { PlayClip(clipSoft, 0.8f); return; }
+        if (shotType == 1) PlayClip(clipSmash, 0.9f);
+        else if (shotType == 2) { PlayClip(clipSmash, 1f); PlayClip(clipSpecial, 0.5f); }
+        else if (shotType == 3) PlayClip(clipSoft, 0.7f);
+        else if (shotType == 4 || shotType == 5) PlayClip(clipSpecial, 0.6f);
+        else PlayClip(clipHit, 0.8f);
+    }
+
+    void PlayPointSound(bool matchEnd)
+    {
+        PlayClip(matchEnd ? clipWin : clipScore, 0.8f);
+        PlayClip(clipCheer, matchEnd ? 0.5f : (lastRallyHits >= 8 ? 0.42f : 0.2f));
+    }
+
+    void RecordResult(bool won)
+    {
+        if (onlineMatch)
+        {
+            if (won) onlineWins++; else onlineLosses++;
+            PlayerPrefs.SetInt("recOnW", onlineWins);
+            PlayerPrefs.SetInt("recOnL", onlineLosses);
+        }
+        else
+        {
+            if (won) cpuWins++; else cpuLosses++;
+            PlayerPrefs.SetInt("recCpuW", cpuWins);
+            PlayerPrefs.SetInt("recCpuL", cpuLosses);
+        }
+        PlayerPrefs.Save();
+    }
+
+    void PlayClick()
+    {
+        PlayClip(clipClick, 0.7f);
+    }
+
+    // ---------- Character select ----------
+    private int charSelectFor = -1;
+    private readonly string[] charDesc = new string[6]
+    {
+        "スマッシュが速くて強力。パワーで押し切る",
+        "足がとても速い。コート中を走り回れる",
+        "狙いが正確でブレが少ない。相手の癖も早く見抜く",
+        "ダッシュが長持ちする。守って粘るタイプ",
+        "チャージが速く、相手を惑わすトリッキーなタイプ",
+        "バランス型。必殺ゲージがたまりやすい"
+    };
+    private readonly float[,] charStats = new float[6, 4]
+    {
+        { 0.95f, 0.45f, 0.40f, 0.50f },
+        { 0.50f, 0.95f, 0.55f, 0.50f },
+        { 0.55f, 0.60f, 0.95f, 0.50f },
+        { 0.60f, 0.50f, 0.60f, 0.55f },
+        { 0.50f, 0.65f, 0.50f, 0.60f },
+        { 0.70f, 0.70f, 0.70f, 0.95f }
+    };
+    private readonly string[] statNames = new string[4] { "パワー", "スピード", "正確さ", "ゲージ" };
+
+    void DrawStatBar(float x, float y, string label, float v)
+    {
+        GUI.Label(new Rect(x, y, 46, 14), label, smallStyle);
+        GUI.DrawTexture(new Rect(x + 48, y + 3, 72, 8), texBarBg);
+        GUI.DrawTexture(new Rect(x + 48, y + 3, 72f * v, 8), texCyan);
+    }
+
+    void DrawCharSelect()
+    {
+        float W = Screen.width, H = Screen.height;
+        GUI.DrawTexture(new Rect(0, 0, W, H), texPanelDark);
+        float pw = Mathf.Min(700f, W - 16), ph = Mathf.Min(606f, H - 16);
+        float px = W / 2 - pw / 2, py = H / 2 - ph / 2;
+        GUI.DrawTexture(new Rect(px, py, pw, ph), texPanel);
+        GUI.DrawTexture(new Rect(px, py, pw, 6), texCyan);
+        GUI.Label(new Rect(px, py + 14, pw, 34), (charSelectFor == 0 ? "1P" : "相手") + "のキャラ選択", centerLabelStyle);
+
+        int current = charSelectFor == 0 ? charType1 : charType2;
+        float ry = py + 58;
+        for (int i = 0; i < 6; i++)
+        {
+            Rect row = new Rect(px + 16, ry, pw - 32, 62);
+            if (i == current) GUI.DrawTexture(new Rect(row.x - 3, row.y - 3, row.width + 6, row.height + 6), texGold);
+            if (GUI.Button(row, "", btnStyle))
+            {
+                SetCharType(charSelectFor, i);
+                charSelectFor = -1;
+                return;
+            }
+            GUI.Label(new Rect(row.x + 14, row.y + 6, 300, 24), charNames[i], gaugeLabelStyle);
+            GUI.Label(new Rect(row.x + 14, row.y + 32, row.width - 300, 20), charDesc[i], smallStyle);
+            float sx = row.x + row.width - 268;
+            DrawStatBar(sx, row.y + 8, statNames[0], charStats[i, 0]);
+            DrawStatBar(sx + 134, row.y + 8, statNames[1], charStats[i, 1]);
+            DrawStatBar(sx, row.y + 32, statNames[2], charStats[i, 2]);
+            DrawStatBar(sx + 134, row.y + 32, statNames[3], charStats[i, 3]);
+            ry += 70;
+        }
+        if (GUI.Button(new Rect(W / 2 - 110, py + ph - 52, 220, 40), "もどる", btnStyle))
+        {
+            PlayClick();
+            charSelectFor = -1;
+        }
+    }
+
     void OnGUI()
     {
         InitUI();
@@ -1894,57 +2553,134 @@ public class BadmintonGame : MonoBehaviour
         // ---------- Start screen ----------
         if (inStartScreen)
         {
-            float pw = 560f, ph = 540f;
-            float px = W / 2 - pw / 2, py = H / 2 - ph / 2;
+            float pw = 560f, ph = Mathf.Min(790f, H - 8);
+            float px = W / 2 - pw / 2, py = Mathf.Max(6f, H / 2 - ph / 2);
             GUI.DrawTexture(new Rect(px, py, pw, ph), texPanel);
             GUI.DrawTexture(new Rect(px, py, pw, 6), texCyan);
 
-            GUI.Label(new Rect(px, py + 26, pw, 80), "PARTY", titleStyle);
-            GUI.Label(new Rect(px, py + 100, pw, 80), "BADMINTON", titleStyle);
-            GUI.Label(new Rect(px, py + 186, pw, 30), "オンライン対戦バドミントン", subTitleStyle);
+            GUI.Label(new Rect(px, py + 22, pw, 80), "PARTY", titleStyle);
+            GUI.Label(new Rect(px, py + 94, pw, 80), "BADMINTON", titleStyle);
+            GUI.Label(new Rect(px, py + 176, pw, 30), "オンライン対戦バドミントン", subTitleStyle);
 
-            float bw = 320f, bh = 56f, bx = W / 2 - bw / 2;
-            float by = py + 238;
-            if (GUI.Button(new Rect(bx, by, bw, bh), "CPU戦", btnStyle))
+            float bw = 320f, bh = 54f, bx = W / 2 - bw / 2;
+            float cy = py + 222;
+            if (GUI.Button(new Rect(bx, cy, bw, bh), "CPU戦", btnStyle))
             {
+                PlayClick();
                 twoPlayer = false;
                 inStartScreen = false;
                 ResetMatch();
             }
-            if (GUI.Button(new Rect(bx, by + 72, bw, bh), "2人対戦", btnStyle))
+            cy += 66;
+            GUI.Label(new Rect(px, cy, pw, 22), "ルームコード（友達と同じコードにする）", centerLabelStyle);
+            cy += 24;
+            if (textFieldStyle == null)
             {
-                twoPlayer = true;
-                inStartScreen = false;
-                ResetMatch();
+                textFieldStyle = new GUIStyle(GUI.skin.textField);
+                textFieldStyle.fontSize = 20;
+                textFieldStyle.alignment = TextAnchor.MiddleCenter;
+                Font roomFont = Resources.Load<Font>("NotoSansJP");
+                if (roomFont != null) textFieldStyle.font = roomFont;
             }
-            if (GUI.Button(new Rect(bx, by + 144, bw, bh), "オンライン接続", btnStyle))
+            string newRoom = GUI.TextField(new Rect(bx, cy, bw, 36), roomCode, 12, textFieldStyle);
+            if (newRoom != roomCode)
             {
+                roomCode = newRoom;
+                PlayerPrefs.SetString("roomCode", roomCode);
+                PlayerPrefs.Save();
+            }
+            cy += 46;
+            if (GUI.Button(new Rect(bx, cy, bw, bh), "オンライン接続", btnStyle))
+            {
+                PlayClick();
                 StartOnline();
             }
+            cy += 64;
 
             string status = onlineStatus;
             if (runner != null && runner.IsConnectedToServer && runner.SessionInfo != null)
             {
-                status = "ルーム参加中: " + runner.SessionInfo.PlayerCount + "人";
+                status = "ルーム参加中: " + runner.SessionInfo.PlayerCount + "人（ルーム: " + RoomSessionName() + "）";
             }
-            float sy = by + 216;
             if (status != "")
             {
-                GUI.Label(new Rect(px, sy, pw, 26), status, centerLabelStyle);
-                sy += 30;
+                GUI.Label(new Rect(px, cy, pw, 26), status, centerLabelStyle);
+                cy += 32;
             }
             if (runner != null && runner.IsConnectedToServer && runner.SessionInfo != null && runner.SessionInfo.PlayerCount >= 2)
             {
-                if (GUI.Button(new Rect(bx, sy, bw, bh), "オンライン対戦スタート", btnStyle))
+                if (GUI.Button(new Rect(bx, cy, bw, bh), "オンライン対戦スタート", btnStyle))
                 {
+                    PlayClick();
                     StartOnlineMatch();
                 }
-                sy += 66;
+                cy += 66;
             }
-            if (GUI.Button(new Rect(px + 30, py + ph - 108, 230, 38), "1Pキャラ変更", btnStyle)) SetCharType(0, (charType1 + 1) % 6);
-            if (GUI.Button(new Rect(px + pw - 260, py + ph - 108, 230, 38), "相手キャラ変更", btnStyle)) SetCharType(1, (charType2 + 1) % 6);
-            GUI.Label(new Rect(px, py + ph - 58, pw, 24), "1P: " + charNames[charType1] + "　/　相手: " + charNames[charType2], centerLabelStyle);
-            GUI.Label(new Rect(px, py + ph - 32, pw, 24), "T / Y: キャラ変更", centerLabelStyle);
+
+            // Settings: CPU difficulty (left) + match points (right)
+            GUI.Label(new Rect(px + 15, cy, 250, 24), "CPUの強さ", centerLabelStyle);
+            GUI.Label(new Rect(px + 295, cy, 250, 24), "試合ポイント", centerLabelStyle);
+            cy += 28;
+            string[] lvNames = new string[3] { "弱い", "普通", "強い" };
+            float lvW = 74f, lvGap = 8f;
+            float lvX = px + 30;
+            for (int i = 0; i < 3; i++)
+            {
+                GUI.backgroundColor = (cpuLevel == i) ? new Color(1f, 0.85f, 0.3f) : Color.white;
+                if (GUI.Button(new Rect(lvX + i * (lvW + lvGap), cy, lvW, 38), lvNames[i], btnStyle))
+                {
+                    PlayClick();
+                    cpuLevel = i;
+                    PlayerPrefs.SetInt("cpuLevel", cpuLevel);
+                    PlayerPrefs.Save();
+                }
+            }
+            int[] wsVals = new int[3] { 5, 11, 21 };
+            string[] wsNames = new string[3] { "5点", "11点", "21点" };
+            float wsX = px + 310;
+            for (int i = 0; i < 3; i++)
+            {
+                GUI.backgroundColor = (winScore == wsVals[i]) ? new Color(1f, 0.85f, 0.3f) : Color.white;
+                if (GUI.Button(new Rect(wsX + i * (lvW + lvGap), cy, lvW, 38), wsNames[i], btnStyle))
+                {
+                    PlayClick();
+                    winScore = wsVals[i];
+                    PlayerPrefs.SetInt("winScore", winScore);
+                    PlayerPrefs.Save();
+                }
+            }
+            GUI.backgroundColor = Color.white;
+            cy += 50;
+
+            // Volume sliders
+            float slX = W / 2 - 110f;
+            GUI.Label(new Rect(slX - 76, cy, 70, 24), "BGM", centerLabelStyle);
+            float newBgm = GUI.HorizontalSlider(new Rect(slX, cy + 4, 220, 16), bgmVol, 0f, 1f);
+            if (Mathf.Abs(newBgm - bgmVol) > 0.001f)
+            {
+                bgmVol = newBgm;
+                ApplyVolumes();
+                PlayerPrefs.SetFloat("bgmVol", bgmVol);
+                PlayerPrefs.Save();
+            }
+            cy += 28;
+            GUI.Label(new Rect(slX - 76, cy, 70, 24), "効果音", centerLabelStyle);
+            float newSfx = GUI.HorizontalSlider(new Rect(slX, cy + 4, 220, 16), sfxVol, 0f, 1f);
+            if (Mathf.Abs(newSfx - sfxVol) > 0.001f)
+            {
+                sfxVol = newSfx;
+                ApplyVolumes();
+                PlayerPrefs.SetFloat("sfxVol", sfxVol);
+                PlayerPrefs.Save();
+            }
+            cy += 28;
+
+            if (GUI.Button(new Rect(px + 30, py + ph - 122, 230, 40), "1Pキャラ変更", btnStyle)) charSelectFor = 0;
+            if (GUI.Button(new Rect(px + pw - 260, py + ph - 122, 230, 40), "相手キャラ変更", btnStyle)) charSelectFor = 1;
+            GUI.Label(new Rect(px, py + ph - 70, pw, 24), "1P: " + charNames[charType1] + "　/　相手: " + charNames[charType2], centerLabelStyle);
+            GUI.Label(new Rect(px, py + ph - 42, pw, 24), "CPU戦: " + cpuWins + "勝" + cpuLosses + "敗　　オンライン: " + onlineWins + "勝" + onlineLosses + "敗", centerLabelStyle);
+
+            if (charSelectFor >= 0) DrawCharSelect();
             return;
         }
 
@@ -1964,6 +2700,20 @@ public class BadmintonGame : MonoBehaviour
         smallStyle.alignment = TextAnchor.UpperRight;
         GUI.Label(new Rect(W / 2 + sw / 2 - 148, 46, 130, 22), onlineMatch ? "" : charNames[charType2], smallStyle);
         smallStyle.alignment = TextAnchor.UpperLeft;
+
+        // ---------- Match point banner ----------
+        if (!gameOver && winScore > 1)
+        {
+            string mp = "";
+            if (playerScore == winScore - 1 && cpuScore == winScore - 1) mp = "マッチポイント！";
+            else if (playerScore == winScore - 1 && playerScore > cpuScore) mp = "マッチポイント！";
+            else if (cpuScore == winScore - 1 && cpuScore > playerScore) mp = (onlineMatch ? "相手" : "CPU") + "のマッチポイント！";
+            if (mp != "")
+            {
+                GUI.DrawTexture(new Rect(W / 2 - 150, 152, 300, 30), texPanelDark);
+                GUI.Label(new Rect(W / 2 - 150, 154, 300, 26), mp, centerLabelStyle);
+            }
+        }
 
         // ---------- Message (center, under the scoreboard) ----------
         if (message != "")
@@ -2029,15 +2779,41 @@ public class BadmintonGame : MonoBehaviour
         // ---------- Touch controls ----------
         DrawTouchControls();
 
+        // ---------- Game over panel ----------
+        if (gameOver && charSelectFor < 0)
+        {
+            int btnCount = onlineMatch ? 3 : 4;
+            float gw2 = 400f, gh2 = 30f + btnCount * 54f + (btnCount - 1) * 14f + 22f;
+            float gpx = W / 2 - gw2 / 2, gpy = H / 2 - 20;
+            GUI.DrawTexture(new Rect(gpx, gpy, gw2, gh2), texPanel);
+            GUI.DrawTexture(new Rect(gpx, gpy, gw2, 6), texCyan);
+            float gby = gpy + 30;
+            if (GUI.Button(new Rect(gpx + 50, gby, gw2 - 100, 54), "再戦する", btnStyle))
+            {
+                if (onlineMatch) { if (netSync != null) netSync.PublishReset(); }
+                else ResetMatch();
+            }
+            gby += 68;
+            if (GUI.Button(new Rect(gpx + 50, gby, gw2 - 100, 54), "1Pキャラ変更", btnStyle)) charSelectFor = 0;
+            gby += 68;
+            if (!onlineMatch)
+            {
+                if (GUI.Button(new Rect(gpx + 50, gby, gw2 - 100, 54), "CPUキャラ変更", btnStyle)) charSelectFor = 1;
+                gby += 68;
+            }
+            if (GUI.Button(new Rect(gpx + 50, gby, gw2 - 100, 54), "タイトルに戻る", btnStyle)) GoToTitle();
+        }
+        if (charSelectFor >= 0) DrawCharSelect();
+
         // ---------- Help ----------
         if (showHelp)
         {
             float hw = 820f, hh = 170f;
             GUI.DrawTexture(new Rect(W / 2 - hw / 2, H / 2 - hh / 2, hw, hh), texPanel);
             GUI.Label(new Rect(W / 2 - hw / 2 + 24, H / 2 - hh / 2 + 18, hw - 48, 26), "1P: WASD移動, Shift=ダッシュ, スペース=クリア, X=スマッシュ, C=ドロップ, Z/V/B=必殺, T=キャラ変更", centerLabelStyle);
-            GUI.Label(new Rect(W / 2 - hw / 2 + 24, H / 2 - hh / 2 + 52, hw - 48, 26), "2P: 矢印移動, 右Shift=ダッシュ, Enter=クリア, /=スマッシュ, .=ドロップ, ,/N/M=必殺, Y=キャラ変更", centerLabelStyle);
+            GUI.Label(new Rect(W / 2 - hw / 2 + 24, H / 2 - hh / 2 + 52, hw - 48, 26), "サーブ: 打つキーでロング/ショート/フリック, 一番後ろの線から打つ", centerLabelStyle);
             GUI.Label(new Rect(W / 2 - hw / 2 + 24, H / 2 - hh / 2 + 86, hw - 48, 26), "打ち方: キーを押して離すと打つ。長押しでチャージ（強いショット＋ブレ減少）", centerLabelStyle);
-            GUI.Label(new Rect(W / 2 - hw / 2 + 24, H / 2 - hh / 2 + 120, hw - 48, 26), "モード: 1=CPU戦, 2=2人対戦, R=再戦, Esc=タイトル, H=ヘルプ表示/非表示", centerLabelStyle);
+            GUI.Label(new Rect(W / 2 - hw / 2 + 24, H / 2 - hh / 2 + 120, hw - 48, 26), "R=再戦, Esc=タイトル, H=ヘルプ表示/非表示", centerLabelStyle);
         }
     }
 }
