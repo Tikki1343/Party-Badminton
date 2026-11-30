@@ -15,6 +15,14 @@ public class BadmintonGame : MonoBehaviour
         public float phase = 0f;
         public Vector3 lastPos;
         public Material headMat;
+        public Vector3 vel = Vector3.zero;
+        public float swingT = 1f;
+        public int swingType = 0;
+        public bool swingBackhand = false;
+        public float jumpT = 1f;
+        public float lungeT = 1f;
+        public float splitT = 1f;
+        public float crouchT = 1f;
     }
 
     private StickFigure playerFig;
@@ -409,20 +417,128 @@ public class BadmintonGame : MonoBehaviour
         return fig;
     }
 
-    void AnimateFigure(StickFigure fig)
+    float SwingDur(int t)
     {
+        if (t == 1) return 0.34f;
+        if (t == 2) return 0.40f;
+        if (t == 3) return 0.45f;
+        if (t == 5) return 0.45f;
+        return 0.50f;
+    }
+
+    void StartSwing(StickFigure fig, int type, bool backhand)
+    {
+        fig.swingT = 0f;
+        fig.swingType = type;
+        fig.swingBackhand = backhand;
+        if (type == 1 || type == 2) fig.jumpT = 0f;
+    }
+
+    // Piecewise keyframe sampling: values at p=0, impact, follow, 1
+    float Key4(float p, float impactP, float followP, float v0, float v1, float v2, float v3)
+    {
+        if (p < impactP) return Mathf.Lerp(v0, v1, p / impactP);
+        if (p < followP) return Mathf.Lerp(v1, v2, (p - impactP) / (followP - impactP));
+        return Mathf.Lerp(v2, v3, (p - followP) / (1f - followP));
+    }
+
+    void AnimateFigure(StickFigure fig, float facing)
+    {
+        float dt = Time.deltaTime;
         Vector3 now = fig.root.transform.position;
-        float moved = DistanceXZ(now, fig.lastPos);
+        Vector3 rawVel = dt > 0.0001f ? (now - fig.lastPos) / dt : Vector3.zero;
+        rawVel.y = 0f;
         fig.lastPos = now;
-        if (moved > 0.001f)
+        fig.vel = Vector3.Lerp(fig.vel, rawVel, 1f - Mathf.Exp(-14f * dt));
+        float speed = fig.vel.magnitude;
+        float fwd = fig.vel.z * facing;
+        float side = fig.vel.x;
+        float amp = Mathf.Clamp01(speed / 5f);
+        float fwdW = Mathf.Clamp01(Mathf.Abs(fwd) / 4f);
+        float sideW = Mathf.Clamp01(Mathf.Abs(side) / 4f);
+
+        if (speed > 0.4f) fig.phase += dt * (5f + speed * 1.6f);
+        float s = Mathf.Sin(fig.phase);
+
+        // --- Timed actions ---
+        float jumpCurve = 0f;
+        if (fig.jumpT < 1f)
         {
-            fig.phase += Time.deltaTime * 11f;
+            fig.jumpT += dt / 0.55f;
+            jumpCurve = Mathf.Sin(Mathf.Clamp01(fig.jumpT) * Mathf.PI);
+            if (fig.jumpT >= 1f) fig.crouchT = 0f;
         }
-        float swing = Mathf.Sin(fig.phase) * (moved > 0.001f ? 0.55f : 0f);
-        fig.legL.rotation = Quaternion.Euler(swing * 57f, 0f, 0f);
-        fig.legR.rotation = Quaternion.Euler(-swing * 57f, 0f, 0f);
-        fig.armL.rotation = Quaternion.Euler(-swing * 57f, 0f, 0f);
-        fig.armR.rotation = Quaternion.Euler(swing * 40f, 0f, 0f);
+        float crouchCurve = 0f;
+        if (fig.crouchT < 1f)
+        {
+            fig.crouchT += dt / 0.30f;
+            crouchCurve = Mathf.Sin(Mathf.Clamp01(fig.crouchT) * Mathf.PI);
+        }
+        float splitCurve = 0f;
+        if (fig.splitT < 1f)
+        {
+            fig.splitT += dt / 0.38f;
+            splitCurve = Mathf.Sin(Mathf.Clamp01(fig.splitT) * Mathf.PI);
+        }
+        float lungeCurve = 0f;
+        if (fig.lungeT < 1f)
+        {
+            fig.lungeT += dt / 0.50f;
+            lungeCurve = Mathf.Sin(Mathf.Clamp01(fig.lungeT) * Mathf.PI);
+        }
+        if (fig.swingT < 1f) fig.swingT += dt / SwingDur(fig.swingType);
+
+        // --- Legs: forward/back swing + sideways scissor for side steps ---
+        float legXL = s * 36f * fwdW * amp;
+        float legXR = -s * 36f * fwdW * amp;
+        float legZL = s * 24f * sideW * amp + splitCurve * 10f;
+        float legZR = -s * 24f * sideW * amp - splitCurve * 10f;
+        legXL += -30f * jumpCurve + (-42f * facing) * lungeCurve;
+        legXR += 20f * jumpCurve + (26f * facing) * lungeCurve;
+        fig.legL.rotation = Quaternion.Euler(legXL, 0f, legZL);
+        fig.legR.rotation = Quaternion.Euler(legXR, 0f, legZR);
+
+        // --- Left arm: natural counter-swing / balance ---
+        float armLX = -s * 26f * fwdW * amp;
+        float armLZ = 8f * sideW * amp + splitCurve * 14f;
+        fig.armL.rotation = Quaternion.Euler(armLX, 0f, armLZ);
+
+        // --- Right (racket) arm: walk sway, or the shot swing ---
+        float armRX = s * 18f * fwdW * amp;
+        float armRZ = -6f * sideW * amp - splitCurve * 10f;
+        float twist = 0f;
+        if (fig.swingT < 1f)
+        {
+            float p = Mathf.Clamp01(fig.swingT);
+            float w = p < 0.6f ? 1f : 1f - (p - 0.6f) / 0.4f;
+            float sx, sz = 0f, tw = 0f;
+            int t = fig.swingType;
+            if (t == 1) { sx = Key4(p, 0.14f, 0.45f, -175f, -105f, 30f, 0f); tw = 24f; }
+            else if (t == 2) { sx = Key4(p, 0.14f, 0.45f, -178f, -108f, 40f, 0f); tw = 28f; }
+            else if (t == 3) { sx = Key4(p, 0.20f, 0.55f, -55f, -32f, -8f, 0f); tw = 8f; }
+            else if (t == 4) { sx = Key4(p, 0.22f, 0.55f, -150f, -30f, -5f, 0f); tw = 14f; }
+            else if (t == 5) { sx = Key4(p, 0.18f, 0.50f, -120f, -55f, 10f, 0f); tw = 34f; }
+            else { sx = Key4(p, 0.18f, 0.50f, -165f, -100f, -25f, 0f); tw = 18f; }
+            if (fig.swingBackhand)
+            {
+                sx = Mathf.Lerp(sx, -48f, 0.55f);
+                sz = 52f;
+                tw = -26f;
+            }
+            armRX = Mathf.Lerp(armRX, sx, w);
+            armRZ = Mathf.Lerp(armRZ, sz, w);
+            twist = tw * w;
+            fig.armL.rotation = Quaternion.Euler(Mathf.Lerp(armLX, sx * 0.25f, w), 0f, Mathf.Lerp(armLZ, -18f, w));
+        }
+        fig.armR.rotation = Quaternion.Euler(armRX, 0f, armRZ);
+
+        // --- Body: lean into movement, twist on swings, height offsets ---
+        float leanX = Mathf.Clamp(fwd * 2.0f, -14f, 14f) * facing + lungeCurve * 13f * facing - crouchCurve * 5f * facing;
+        float leanZ = Mathf.Clamp(-side * 1.6f, -12f, 12f);
+        fig.root.transform.rotation = Quaternion.Euler(leanX, twist * facing, leanZ);
+        Vector3 pos = fig.root.transform.position;
+        pos.y = jumpCurve * 0.55f + splitCurve * 0.13f - crouchCurve * 0.12f - lungeCurve * 0.10f;
+        fig.root.transform.position = pos;
     }
 
     // While charging, the racket arm shows the SHOWN shot type (the tell)
@@ -570,8 +686,8 @@ public class BadmintonGame : MonoBehaviour
         UpdateAwakening();
         MovePlayer1();
         if (twoPlayer) MovePlayer2(); else MoveCpu();
-        AnimateFigure(playerFig);
-        AnimateFigure(cpuFig);
+        AnimateFigure(playerFig, 1f);
+        AnimateFigure(cpuFig, -1f);
         ApplyChargePose(playerFig, chargeType1 >= 0, shownType1);
         ApplyChargePose(cpuFig, chargeType2 >= 0, shownType2);
         UpdateCharge();
@@ -1152,6 +1268,12 @@ public class BadmintonGame : MonoBehaviour
     void SendTo(bool toPlayer, int shotType, float power, float aim, float aimF, float shooterStamina)
     {
         flyStart = shuttle.transform.position;
+        StickFigure hitterFig = toPlayer ? cpuFig : playerFig;
+        StickFigure receiverFig = toPlayer ? playerFig : cpuFig;
+        bool backhandHit = flyStart.x < hitterFig.root.transform.position.x - 0.45f;
+        StartSwing(hitterFig, shotType, backhandHit);
+        if (DistanceXZ(flyStart, hitterFig.root.transform.position) > 1.6f || shotType == 3) hitterFig.lungeT = 0f;
+        receiverFig.splitT = 0f;
         toPlayerSide = toPlayer;
         float dirSign = toPlayer ? -1f : 1f;
         bool spMax = pendingSpecialMax;
@@ -1391,8 +1513,8 @@ public class BadmintonGame : MonoBehaviour
         UpdateCharge();
         ApplyChargePose(playerFig, chargeType1 >= 0, shownType1);
         UpdateAwakening();
-        AnimateFigure(playerFig);
-        AnimateFigure(cpuFig);
+        AnimateFigure(playerFig, 1f);
+        AnimateFigure(cpuFig, -1f);
         if (netSync == null)
         {
             netSync = FindObjectOfType<NetSync>();
@@ -1407,7 +1529,17 @@ public class BadmintonGame : MonoBehaviour
         }
         netSync.SetPosLocal(iAmP1 ? 1 : 2, playerFig.root.transform.position);
         Vector3 rp = iAmP1 ? netSync.P2Pos : netSync.P1Pos;
-        cpuFig.root.transform.position = new Vector3(-rp.x, 0f, -rp.z);
+        Vector3 oppTarget = new Vector3(-rp.x, 0f, -rp.z);
+        Vector3 oppCur = cpuFig.root.transform.position;
+        if ((oppCur - oppTarget).sqrMagnitude > 9f)
+        {
+            cpuFig.root.transform.position = oppTarget;
+        }
+        else
+        {
+            float k = 1f - Mathf.Exp(-18f * Time.deltaTime);
+            cpuFig.root.transform.position = Vector3.Lerp(oppCur, oppTarget, k);
+        }
         UpdateOnlineShuttle();
         syncStatus = "自分 " + (iAmP1 ? "1P" : "2P")
             + " shot受信 " + lastShotSeq + "/" + netSync.ShotSeq
@@ -1577,6 +1709,10 @@ public class BadmintonGame : MonoBehaviour
         else if (type == 4) featherMat.color = new Color(0.7f, 0.3f, 1f);
         else if (type == 5) featherMat.color = new Color(0.3f, 1f, 0.6f);
         else featherMat.color = Color.white;
+        bool bhOnline = flyStart.x < oppPos.x - 0.45f;
+        StartSwing(cpuFig, type, bhOnline);
+        if (DistanceXZ(flyStart, oppPos) > 1.6f || type == 3) cpuFig.lungeT = 0f;
+        playerFig.splitT = 0f;
         shuttle.SetActive(true);
         shuttle.transform.position = flyStart;
         prevShuttlePos = flyStart;
