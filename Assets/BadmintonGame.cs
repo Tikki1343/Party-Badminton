@@ -111,6 +111,9 @@ public class BadmintonGame : MonoBehaviour
     private string[] charNames = new string[6] { "POWER", "SPEED", "TACTICAL", "DEFENSE", "TRICKSTER", "ALL ROUNDER" };
     private bool showHelp = false;
 
+    // Simple start screen (temporary UI; full design comes later)
+    private bool inStartScreen = true;
+
     void Start()
     {
         // Ground (navy), wide and long
@@ -389,13 +392,26 @@ public class BadmintonGame : MonoBehaviour
         if (Input.GetKeyDown(KeyCode.Alpha1) && twoPlayer)
         {
             twoPlayer = false;
+            inStartScreen = false;
             ResetMatch();
         }
         if (Input.GetKeyDown(KeyCode.Alpha2) && !twoPlayer)
         {
             twoPlayer = true;
+            inStartScreen = false;
             ResetMatch();
         }
+
+        // Esc returns to the start screen
+        if (Input.GetKeyDown(KeyCode.Escape) && !inStartScreen)
+        {
+            inStartScreen = true;
+            flying = false;
+            message = "";
+        }
+
+        // Start screen: freeze the match until a mode is chosen
+        if (inStartScreen) return;
 
         if (gameOver)
         {
@@ -1140,6 +1156,26 @@ public class BadmintonGame : MonoBehaviour
 
     void OnGUI()
     {
+        // Start screen (temporary simple version)
+        if (inStartScreen)
+        {
+            GUI.Label(new Rect(Screen.width / 2 - 100, Screen.height / 2 - 120, 200, 40), "PARTY BADMINTON");
+            if (GUI.Button(new Rect(Screen.width / 2 - 80, Screen.height / 2 - 60, 160, 45), "CPU戦"))
+            {
+                twoPlayer = false;
+                inStartScreen = false;
+                ResetMatch();
+            }
+            if (GUI.Button(new Rect(Screen.width / 2 - 80, Screen.height / 2, 160, 45), "2人対戦"))
+            {
+                twoPlayer = true;
+                inStartScreen = false;
+                ResetMatch();
+            }
+            GUI.Label(new Rect(Screen.width / 2 - 100, Screen.height / 2 + 70, 220, 30), "T / Y: キャラ変更");
+            return;
+        }
+
         // Compact HUD: only the essentials. Full help is behind the H key.
         string rightName = twoPlayer ? "2P" : "CPU";
         GUI.Label(new Rect(10, 10, 500, 30), "1P " + playerScore + " - " + cpuScore + " " + rightName);
