@@ -1,0 +1,1185 @@
+using UnityEngine;
+
+public class BadmintonGame : MonoBehaviour
+{
+    // Court lines: x -4.5..4.5, z -7..7, net at z=0. Ground extends to z -15..15.
+    private class StickFigure
+    {
+        public GameObject root;
+        public Transform legL;
+        public Transform legR;
+        public Transform armL;
+        public Transform armR;
+        public float phase = 0f;
+        public Vector3 lastPos;
+        public Material headMat;
+    }
+
+    private StickFigure playerFig;
+    private StickFigure cpuFig;
+    private GameObject shuttle;
+    private GameObject shadow;
+    private GameObject landingMarker;
+    private GameObject chargeRing1;
+    private GameObject chargeRing2;
+    private Material featherMat;
+    private Vector3 prevShuttlePos;
+
+    private float baseSpeed = 8.5f;
+    private float cpuSpeed = 4.2f;
+
+    private Vector3 flyStart;
+    private Vector3 flyTarget;
+    private float flyTime = 0f;
+    private float flyDuration = 1.2f;
+    private float flyArc = 3f;
+    private bool flying = false;
+    private bool toPlayerSide = true;
+    private bool cpuWillMiss = false;
+    private float serveTimer = 1f;
+    private bool gameOver = false;
+
+    private int playerScore = 0;
+    private int cpuScore = 0;
+    private string message = "";
+
+    private bool twoPlayer = false;
+
+    // Stamina and dash
+    private float stamina1 = 100f;
+    private float stamina2 = 100f;
+    private bool dashLock1 = false;
+    private bool dashLock2 = false;
+
+    // Charge (focus): hold a shot key, release to hit. 0..1
+    private float charge1 = 0f;
+    private int chargeType1 = -1;
+    private float charge2 = 0f;
+    private int chargeType2 = -1;
+
+    // Special move gauges: +25 per successful hit, fire at 100
+    private float special1 = 0f;
+    private float special2 = 0f;
+
+    // PHASE 2 feint: shownType = the motion the opponent sees, chargeType = actual shot
+    private int shownType1 = -1;
+    private int shownType2 = -1;
+    private bool pendingFeint = false;
+    private int feintStreak = 0;
+    private float cpuReactDelay = 0f;
+
+    // PHASE 3 specials: phantom drop (fake deep flight, then sudden drop) and mirage shot (fake landing marker)
+    private bool phantomActive = false;
+    private bool phantomSwitched = false;
+    private Vector3 phantomRealTarget;
+    private bool mirageActive = false;
+    private Vector3 mirageFakeTarget;
+
+    // PHASE 4 rally combo: shot sequences per player within one rally
+    private int seqStage1 = 0;
+    private int seqStage2 = 0;
+    private int prevCorner1 = 0;
+    private int prevCorner2 = 0;
+    private int combo1 = 0;
+    private int combo2 = 0;
+
+    // PHASE 5 analysis: per-shooter shot counts and rally wins by type (idx: 0=clear, 1=smash, 2=drop, 3=special)
+    private int[,] shotStats = new int[2, 4];
+    private int[,] winStats = new int[2, 4];
+    private int[] lastTypeIdx = new int[2] { -1, -1 };
+    private int cpuAdaptType = -1;
+    private int aimLeftCount = 0;
+    private int aimRightCount = 0;
+    private int cpuRetLeft = 0;
+    private int cpuRetRight = 0;
+
+    // PHASE 6 awakening
+    private float awakenTime1 = 0f;
+    private float awakenTime2 = 0f;
+    private float awakenCool1 = 0f;
+    private float awakenCool2 = 0f;
+    private int pointStreak1 = 0;
+    private int pointStreak2 = 0;
+    private int rallyHits = 0;
+    private int specialThreat = -1;
+    private GameObject auraRing1;
+    private GameObject auraRing2;
+
+    // PHASE 7 character types: 0 POWER, 1 SPEED, 2 TACTICAL, 3 DEFENSE, 4 TRICKSTER, 5 ALL ROUNDER
+    private int charType1 = 5;
+    private int charType2 = 5;
+    private string[] charNames = new string[6] { "POWER", "SPEED", "TACTICAL", "DEFENSE", "TRICKSTER", "ALL ROUNDER" };
+    private bool showHelp = false;
+
+    void Start()
+    {
+        // Ground (navy), wide and long
+        GameObject court = GameObject.CreatePrimitive(PrimitiveType.Plane);
+        court.name = "Court";
+        court.transform.position = Vector3.zero;
+        court.transform.localScale = new Vector3(1.05f, 1f, 3f);
+        court.GetComponent<Renderer>().material.color = new Color(0.1f, 0.16f, 0.3f);
+
+        // Court lines (white)
+        MakeLine("LineLeft", new Vector3(-4.5f, 0.02f, 0f), new Vector3(0.08f, 0.02f, 14f));
+        MakeLine("LineRight", new Vector3(4.5f, 0.02f, 0f), new Vector3(0.08f, 0.02f, 14f));
+        MakeLine("LineBackNear", new Vector3(0f, 0.02f, -7f), new Vector3(9f, 0.02f, 0.08f));
+        MakeLine("LineBackFar", new Vector3(0f, 0.02f, 7f), new Vector3(9f, 0.02f, 0.08f));
+        MakeLine("LineCenter", new Vector3(0f, 0.02f, 0f), new Vector3(0.08f, 0.02f, 14f));
+
+        // Net posts and net (widened together with the court)
+        MakePost(new Vector3(-4.6f, 0.75f, 0f));
+        MakePost(new Vector3(4.6f, 0.75f, 0f));
+        GameObject net = GameObject.CreatePrimitive(PrimitiveType.Cube);
+        net.name = "Net";
+        net.transform.position = new Vector3(0f, 1f, 0f);
+        net.transform.localScale = new Vector3(9.2f, 1f, 0.06f);
+        net.GetComponent<Renderer>().material.color = new Color(0.9f, 0.9f, 0.9f);
+
+        // Stick-figure players with rackets
+        playerFig = MakePlayer("Player", new Vector3(0f, 0f, -5f), new Color(0f, 0.9f, 1f));
+        cpuFig = MakePlayer("CPU", new Vector3(0f, 0f, 5f), new Color(1f, 0.6f, 0f));
+
+        // Charge rings under each player
+        chargeRing1 = MakeRing(new Color(0f, 0.9f, 1f));
+        chargeRing2 = MakeRing(new Color(1f, 0.6f, 0f));
+
+        // Awakening aura rings (gold)
+        auraRing1 = MakeRing(new Color(1f, 0.85f, 0.1f));
+        auraRing2 = MakeRing(new Color(1f, 0.85f, 0.1f));
+
+        // Shuttle: cork + feather, built as a small group
+        shuttle = new GameObject("Shuttle");
+        GameObject cork = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+        cork.transform.SetParent(shuttle.transform);
+        cork.transform.localPosition = new Vector3(0f, 0f, 0.18f);
+        cork.transform.localScale = new Vector3(0.22f, 0.22f, 0.22f);
+        cork.GetComponent<Renderer>().material.color = new Color(0.85f, 0.6f, 0.35f);
+        GameObject feather = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+        feather.transform.SetParent(shuttle.transform);
+        feather.transform.localPosition = new Vector3(0f, 0f, -0.12f);
+        feather.transform.localRotation = Quaternion.Euler(90f, 0f, 0f);
+        feather.transform.localScale = new Vector3(0.34f, 0.2f, 0.34f);
+        featherMat = feather.GetComponent<Renderer>().material;
+        featherMat.color = Color.white;
+        shuttle.transform.position = new Vector3(0f, 1.2f, 5f);
+        prevShuttlePos = shuttle.transform.position;
+
+        // Shadow under the shuttle
+        shadow = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+        shadow.name = "ShuttleShadow";
+        shadow.transform.localScale = new Vector3(0.5f, 0.05f, 0.5f);
+        shadow.GetComponent<Renderer>().material.color = Color.black;
+        shadow.transform.position = new Vector3(0f, 0.06f, 5f);
+
+        // Landing marker (orange circle where the shuttle will land)
+        landingMarker = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+        landingMarker.name = "LandingMarker";
+        landingMarker.transform.localScale = new Vector3(1f, 0.04f, 1f);
+        landingMarker.GetComponent<Renderer>().material.color = new Color(1f, 0.35f, 0f);
+        landingMarker.SetActive(false);
+
+        // Fixed camera behind the player
+        Camera cam = Camera.main;
+        if (cam != null)
+        {
+            cam.transform.position = new Vector3(0f, 8f, -14.5f);
+            cam.transform.LookAt(new Vector3(0f, 0f, 1f));
+        }
+    }
+
+    GameObject MakeRing(Color color)
+    {
+        GameObject ring = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+        ring.name = "ChargeRing";
+        ring.transform.localScale = new Vector3(0.2f, 0.03f, 0.2f);
+        ring.GetComponent<Renderer>().material.color = color;
+        ring.SetActive(false);
+        return ring;
+    }
+
+    void MakeLine(string objName, Vector3 pos, Vector3 scale)
+    {
+        GameObject line = GameObject.CreatePrimitive(PrimitiveType.Cube);
+        line.name = objName;
+        line.transform.position = pos;
+        line.transform.localScale = scale;
+        line.GetComponent<Renderer>().material.color = Color.white;
+    }
+
+    void MakePost(Vector3 pos)
+    {
+        GameObject post = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+        post.name = "NetPost";
+        post.transform.position = pos;
+        post.transform.localScale = new Vector3(0.12f, 0.75f, 0.12f);
+        post.GetComponent<Renderer>().material.color = Color.gray;
+    }
+
+    Transform MakeLimb(GameObject parent, Vector3 shoulderPos, float length, float thickness, Color color)
+    {
+        GameObject pivot = new GameObject("Limb");
+        pivot.transform.SetParent(parent.transform);
+        pivot.transform.localPosition = shoulderPos;
+        GameObject limb = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+        limb.transform.SetParent(pivot.transform);
+        limb.transform.localPosition = new Vector3(0f, -length / 2f, 0f);
+        limb.transform.localScale = new Vector3(thickness, length / 2f, thickness);
+        limb.GetComponent<Renderer>().material.color = color;
+        return pivot.transform;
+    }
+
+    StickFigure MakePlayer(string objName, Vector3 pos, Color color)
+    {
+        StickFigure fig = new StickFigure();
+        GameObject root = new GameObject(objName);
+        root.transform.position = pos;
+        fig.root = root;
+        fig.lastPos = pos;
+
+        GameObject body = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+        body.transform.SetParent(root.transform);
+        body.transform.localPosition = new Vector3(0f, 1.15f, 0f);
+        body.transform.localScale = new Vector3(0.16f, 0.45f, 0.16f);
+        body.GetComponent<Renderer>().material.color = color;
+
+        GameObject head = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+        head.transform.SetParent(root.transform);
+        head.transform.localPosition = new Vector3(0f, 1.85f, 0f);
+        head.transform.localScale = new Vector3(0.42f, 0.42f, 0.42f);
+        fig.headMat = head.GetComponent<Renderer>().material;
+        fig.headMat.color = new Color(1f, 0.85f, 0.7f);
+
+        fig.armL = MakeLimb(root, new Vector3(-0.22f, 1.5f, 0f), 0.65f, 0.09f, color);
+        fig.armR = MakeLimb(root, new Vector3(0.22f, 1.5f, 0f), 0.65f, 0.09f, color);
+        fig.legL = MakeLimb(root, new Vector3(-0.13f, 0.75f, 0f), 0.75f, 0.11f, new Color(0.2f, 0.2f, 0.25f));
+        fig.legR = MakeLimb(root, new Vector3(0.13f, 0.75f, 0f), 0.75f, 0.11f, new Color(0.2f, 0.2f, 0.25f));
+
+        GameObject handle = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+        handle.transform.SetParent(fig.armR);
+        handle.transform.localPosition = new Vector3(0f, -0.8f, 0.05f);
+        handle.transform.localScale = new Vector3(0.05f, 0.2f, 0.05f);
+        handle.GetComponent<Renderer>().material.color = Color.gray;
+
+        GameObject racketHead = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+        racketHead.transform.SetParent(fig.armR);
+        racketHead.transform.localPosition = new Vector3(0f, -1.15f, 0.05f);
+        racketHead.transform.localRotation = Quaternion.Euler(90f, 0f, 0f);
+        racketHead.transform.localScale = new Vector3(0.6f, 0.03f, 0.6f);
+        racketHead.GetComponent<Renderer>().material.color = new Color(0.8f, 0.8f, 0.8f);
+
+        return fig;
+    }
+
+    void AnimateFigure(StickFigure fig)
+    {
+        Vector3 now = fig.root.transform.position;
+        float moved = DistanceXZ(now, fig.lastPos);
+        fig.lastPos = now;
+        if (moved > 0.001f)
+        {
+            fig.phase += Time.deltaTime * 11f;
+        }
+        float swing = Mathf.Sin(fig.phase) * (moved > 0.001f ? 0.55f : 0f);
+        fig.legL.rotation = Quaternion.Euler(swing * 57f, 0f, 0f);
+        fig.legR.rotation = Quaternion.Euler(-swing * 57f, 0f, 0f);
+        fig.armL.rotation = Quaternion.Euler(-swing * 57f, 0f, 0f);
+        fig.armR.rotation = Quaternion.Euler(swing * 40f, 0f, 0f);
+    }
+
+    // While charging, the racket arm shows the SHOWN shot type (the tell)
+    void ApplyChargePose(StickFigure fig, bool charging, int shownType)
+    {
+        if (!charging) return;
+        if (shownType == 1) fig.armR.rotation = Quaternion.Euler(-140f, 0f, 0f);
+        else if (shownType == 3) fig.armR.rotation = Quaternion.Euler(-15f, 0f, 0f);
+        else if (shownType == 0) fig.armR.rotation = Quaternion.Euler(-70f, 0f, 0f);
+    }
+
+    float MoveMul(int type)
+    {
+        if (type == 1) return 1.15f;
+        if (type == 0 || type == 3) return 0.95f;
+        return 1f;
+    }
+
+    float ScatterMul(int type)
+    {
+        if (type == 2) return 0.7f;
+        if (type == 1) return 1.15f;
+        if (type == 0) return 1.1f;
+        return 1f;
+    }
+
+    void SetCharType(int playerIdx, int type)
+    {
+        Color[] headColors = new Color[6]
+        {
+            new Color(1f, 0.3f, 0.3f), new Color(0.3f, 1f, 0.5f), new Color(0.4f, 0.6f, 1f),
+            new Color(0.5f, 0.9f, 0.9f), new Color(0.9f, 0.4f, 1f), new Color(1f, 0.85f, 0.7f)
+        };
+        if (playerIdx == 0)
+        {
+            charType1 = type;
+            playerFig.headMat.color = headColors[type];
+            message = "1P キャラ: " + charNames[type];
+        }
+        else
+        {
+            charType2 = type;
+            cpuFig.headMat.color = headColors[type];
+            message = (twoPlayer ? "2P" : "CPU") + " キャラ: " + charNames[type];
+        }
+    }
+
+    void Awaken(int playerIdx, string reason)
+    {
+        if (playerIdx == 0)
+        {
+            if (awakenTime1 > 0f || awakenCool1 > 0f) return;
+            awakenTime1 = 12f;
+            message = reason + " 1P覚醒！";
+        }
+        else
+        {
+            if (awakenTime2 > 0f || awakenCool2 > 0f) return;
+            awakenTime2 = 12f;
+            message = reason + (twoPlayer ? " 2P覚醒！" : " CPU覚醒！");
+        }
+    }
+
+    void UpdateAwakening()
+    {
+        if (awakenTime1 > 0f)
+        {
+            awakenTime1 -= Time.deltaTime;
+            if (awakenTime1 <= 0f) awakenCool1 = 20f;
+        }
+        else if (awakenCool1 > 0f) awakenCool1 -= Time.deltaTime;
+        if (awakenTime2 > 0f)
+        {
+            awakenTime2 -= Time.deltaTime;
+            if (awakenTime2 <= 0f) awakenCool2 = 20f;
+        }
+        else if (awakenCool2 > 0f) awakenCool2 -= Time.deltaTime;
+
+        ShowAura(auraRing1, playerFig.root.transform.position, awakenTime1 > 0f);
+        ShowAura(auraRing2, cpuFig.root.transform.position, awakenTime2 > 0f);
+    }
+
+    void ShowAura(GameObject ring, Vector3 playerPos, bool active)
+    {
+        ring.SetActive(active);
+        if (active)
+        {
+            float s = 1.8f + Mathf.Sin(Time.time * 8f) * 0.25f;
+            ring.transform.localScale = new Vector3(s, 0.03f, s);
+            ring.transform.position = new Vector3(playerPos.x, 0.04f, playerPos.z);
+        }
+    }
+
+    void Update()
+    {
+        // Character select: T cycles player 1, Y cycles player 2 / CPU. H toggles help text.
+        if (Input.GetKeyDown(KeyCode.T)) SetCharType(0, (charType1 + 1) % 6);
+        if (Input.GetKeyDown(KeyCode.Y)) SetCharType(1, (charType2 + 1) % 6);
+        if (Input.GetKeyDown(KeyCode.H)) showHelp = !showHelp;
+
+        // Mode switch: 1 = vs CPU, 2 = local 2P
+        if (Input.GetKeyDown(KeyCode.Alpha1) && twoPlayer)
+        {
+            twoPlayer = false;
+            ResetMatch();
+        }
+        if (Input.GetKeyDown(KeyCode.Alpha2) && !twoPlayer)
+        {
+            twoPlayer = true;
+            ResetMatch();
+        }
+
+        if (gameOver)
+        {
+            if (Input.GetKeyDown(KeyCode.R))
+            {
+                ResetMatch();
+            }
+            return;
+        }
+
+        UpdateAwakening();
+        MovePlayer1();
+        if (twoPlayer) MovePlayer2(); else MoveCpu();
+        AnimateFigure(playerFig);
+        AnimateFigure(cpuFig);
+        ApplyChargePose(playerFig, chargeType1 >= 0, shownType1);
+        ApplyChargePose(cpuFig, chargeType2 >= 0, shownType2);
+        UpdateCharge();
+        MoveShuttle();
+    }
+
+    void ResetMatch()
+    {
+        playerScore = 0;
+        cpuScore = 0;
+        special1 = 0f;
+        special2 = 0f;
+        stamina1 = 100f;
+        stamina2 = 100f;
+        charge1 = 0f;
+        charge2 = 0f;
+        chargeType1 = -1;
+        chargeType2 = -1;
+        shownType1 = -1;
+        shownType2 = -1;
+        feintStreak = 0;
+        cpuReactDelay = 0f;
+        ResetRallyCombos();
+        shotStats = new int[2, 4];
+        winStats = new int[2, 4];
+        lastTypeIdx = new int[2] { -1, -1 };
+        cpuAdaptType = -1;
+        aimLeftCount = 0;
+        aimRightCount = 0;
+        cpuRetLeft = 0;
+        cpuRetRight = 0;
+        awakenTime1 = 0f;
+        awakenTime2 = 0f;
+        awakenCool1 = 0f;
+        awakenCool2 = 0f;
+        pointStreak1 = 0;
+        pointStreak2 = 0;
+        rallyHits = 0;
+        specialThreat = -1;
+        gameOver = false;
+        message = twoPlayer ? "2人対戦スタート！" : "";
+        serveTimer = 1f;
+        flying = false;
+    }
+
+    float DashSpeed(ref float stamina, ref bool locked, bool dashHeld, float regenMul)
+    {
+        if (locked && stamina > 25f) locked = false;
+        if (dashHeld && !locked && stamina > 0f)
+        {
+            stamina = Mathf.Max(0f, stamina - 35f * Time.deltaTime);
+            if (stamina <= 0f) locked = true;
+            return baseSpeed * 1.6f;
+        }
+        stamina = Mathf.Min(100f, stamina + 20f * regenMul * Time.deltaTime);
+        return baseSpeed;
+    }
+
+    void MovePlayer1()
+    {
+        float speed = DashSpeed(ref stamina1, ref dashLock1, Input.GetKey(KeyCode.LeftShift), charType1 == 3 ? 1.5f : 1f);
+        if (chargeType1 >= 0) speed *= (1f - 0.4f * charge1);
+        if (awakenTime1 > 0f) speed *= 1.2f;
+        speed *= MoveMul(charType1);
+        float x = Input.GetAxis("Horizontal");
+        float z = Input.GetAxis("Vertical");
+        Vector3 pos = playerFig.root.transform.position;
+        pos.x = Mathf.Clamp(pos.x + x * speed * Time.deltaTime, -4.3f, 4.3f);
+        pos.z = Mathf.Clamp(pos.z + z * speed * Time.deltaTime, -14f, -0.4f);
+        playerFig.root.transform.position = pos;
+    }
+
+    void MovePlayer2()
+    {
+        float speed = DashSpeed(ref stamina2, ref dashLock2, Input.GetKey(KeyCode.RightShift), charType2 == 3 ? 1.5f : 1f);
+        if (chargeType2 >= 0) speed *= (1f - 0.4f * charge2);
+        if (awakenTime2 > 0f) speed *= 1.2f;
+        speed *= MoveMul(charType2);
+        float x = 0f;
+        float z = 0f;
+        if (Input.GetKey(KeyCode.LeftArrow)) x = -1f;
+        if (Input.GetKey(KeyCode.RightArrow)) x = 1f;
+        if (Input.GetKey(KeyCode.UpArrow)) z = 1f;
+        if (Input.GetKey(KeyCode.DownArrow)) z = -1f;
+        Vector3 pos = cpuFig.root.transform.position;
+        pos.x = Mathf.Clamp(pos.x + x * speed * Time.deltaTime, -4.3f, 4.3f);
+        pos.z = Mathf.Clamp(pos.z + z * speed * Time.deltaTime, 0.4f, 14f);
+        cpuFig.root.transform.position = pos;
+    }
+
+    void MoveCpu()
+    {
+        Vector3 pos = cpuFig.root.transform.position;
+        float homeX = 0f;
+        int aimTotal = aimLeftCount + aimRightCount;
+        if (!twoPlayer && aimTotal >= 4)
+        {
+            homeX = Mathf.Clamp((aimRightCount - aimLeftCount) * 0.15f, -1.5f, 1.5f);
+        }
+        Vector3 target = new Vector3(homeX, 0f, 5f);
+        if (flying && !toPlayerSide)
+        {
+            if (flyTime < cpuReactDelay)
+            {
+                // Fooled by a feint: CPU reacts late and stays put
+                target = pos;
+            }
+            else
+            {
+                // Mirage shot: CPU chases the fake landing point
+                Vector3 chase = mirageActive ? mirageFakeTarget : flyTarget;
+                target = new Vector3(chase.x, 0f, chase.z);
+                if (cpuWillMiss) target.x += 1.8f;
+            }
+        }
+        else if (flying && toPlayerSide && chargeType1 >= 0 && shownType1 >= 0 && feintStreak < 3)
+        {
+            // CPU reads the player's charge motion and moves early (unless it has learned to be careful)
+            float guessZ = 5f;
+            if (shownType1 == 0) guessZ = 6.2f;
+            else if (shownType1 == 3) guessZ = 1.6f;
+            else if (shownType1 == 1) guessZ = 4.2f;
+            target = new Vector3(playerFig.root.transform.position.x * 0.6f, 0f, guessZ);
+        }
+        float spd = (awakenTime2 > 0f ? cpuSpeed * 1.2f : cpuSpeed) * MoveMul(charType2);
+        pos = Vector3.MoveTowards(pos, target, spd * Time.deltaTime);
+        pos.x = Mathf.Clamp(pos.x, -4.3f, 4.3f);
+        pos.z = Mathf.Clamp(pos.z, 0.4f, 14f);
+        cpuFig.root.transform.position = pos;
+    }
+
+    void UpdateCharge()
+    {
+        // Player 1 shot keys: Space=clear(0), X=smash(1), C=drop(3)
+        // First key pressed = shown motion. Pressing a different key mid-charge = feint (actual shot changes, motion stays).
+        if (Input.GetKeyDown(KeyCode.Space)) StartOrFeint(ref chargeType1, ref shownType1, ref charge1, 0);
+        if (Input.GetKeyDown(KeyCode.X)) StartOrFeint(ref chargeType1, ref shownType1, ref charge1, 1);
+        if (Input.GetKeyDown(KeyCode.C)) StartOrFeint(ref chargeType1, ref shownType1, ref charge1, 3);
+        if (chargeType1 >= 0)
+        {
+            bool anyHeld = Input.GetKey(KeyCode.Space) || Input.GetKey(KeyCode.X) || Input.GetKey(KeyCode.C);
+            if (anyHeld)
+            {
+                charge1 = Mathf.Min(1f, charge1 + Time.deltaTime / 0.8f * (charType1 == 4 ? 1.4f : 1f));
+            }
+            else
+            {
+                pendingFeint = (shownType1 >= 0 && chargeType1 != shownType1);
+                TryHit(true, chargeType1, charge1);
+                chargeType1 = -1;
+                shownType1 = -1;
+                charge1 = 0f;
+            }
+        }
+        ShowRing(chargeRing1, playerFig.root.transform.position, chargeType1 >= 0, charge1);
+
+        if (twoPlayer)
+        {
+            // Player 2 shot keys: Enter=clear(0), Slash=smash(1), Period=drop(3)
+            if (Input.GetKeyDown(KeyCode.Return)) StartOrFeint(ref chargeType2, ref shownType2, ref charge2, 0);
+            if (Input.GetKeyDown(KeyCode.Slash)) StartOrFeint(ref chargeType2, ref shownType2, ref charge2, 1);
+            if (Input.GetKeyDown(KeyCode.Period)) StartOrFeint(ref chargeType2, ref shownType2, ref charge2, 3);
+            if (chargeType2 >= 0)
+            {
+                bool anyHeld = Input.GetKey(KeyCode.Return) || Input.GetKey(KeyCode.Slash) || Input.GetKey(KeyCode.Period);
+                if (anyHeld)
+                {
+                    charge2 = Mathf.Min(1f, charge2 + Time.deltaTime / 0.8f * (charType2 == 4 ? 1.4f : 1f));
+                }
+                else
+                {
+                    TryHit(false, chargeType2, charge2);
+                    chargeType2 = -1;
+                    shownType2 = -1;
+                    charge2 = 0f;
+                }
+            }
+            ShowRing(chargeRing2, cpuFig.root.transform.position, chargeType2 >= 0, charge2);
+        }
+        else
+        {
+            chargeRing2.SetActive(false);
+        }
+    }
+
+    void StartOrFeint(ref int actualType, ref int shownType, ref float charge, int pressedType)
+    {
+        if (actualType < 0)
+        {
+            actualType = pressedType;
+            shownType = pressedType;
+            charge = 0f;
+        }
+        else
+        {
+            // Feint: actual shot changes, shown motion and charge stay
+            actualType = pressedType;
+        }
+    }
+
+    void ShowRing(GameObject ring, Vector3 playerPos, bool active, float charge)
+    {
+        ring.SetActive(active);
+        if (active)
+        {
+            float s = 0.4f + charge * 1.6f;
+            ring.transform.localScale = new Vector3(s, 0.03f, s);
+            ring.transform.position = new Vector3(playerPos.x, 0.05f, playerPos.z);
+        }
+    }
+
+    int TypeIndex(int shotType)
+    {
+        if (shotType == 0) return 0;
+        if (shotType == 1) return 1;
+        if (shotType == 3) return 2;
+        return 3;
+    }
+
+    string TypeName(int shotType)
+    {
+        if (shotType == 0) return "クリア";
+        if (shotType == 1) return "スマッシュ";
+        if (shotType == 3) return "ドロップ";
+        return "必殺";
+    }
+
+    // Analysis text: how shooter (0 or 1) is doing against their opponent
+    string WeaknessText(int shooter)
+    {
+        int bestIdx = -1;
+        float bestRate = 0.49f;
+        int needSamples = (shooter == 0 && charType1 == 2) || (shooter == 1 && charType2 == 2) ? 2 : 3;
+        int[] rawByIdx = new int[4] { 0, 1, 3, 2 };
+        for (int i = 0; i < 3; i++)
+        {
+            int attempts = shotStats[shooter, i];
+            if (attempts >= needSamples)
+            {
+                float rate = (float)winStats[shooter, i] / attempts;
+                if (rate > bestRate)
+                {
+                    bestRate = rate;
+                    bestIdx = i;
+                }
+            }
+        }
+        if (bestIdx < 0) return "";
+        string oppName = twoPlayer ? (shooter == 0 ? "2P" : "1P") : (shooter == 0 ? "CPU" : "あなた");
+        return "分析: " + oppName + "は" + TypeName(rawByIdx[bestIdx]) + "に弱い（決着率" + (int)(bestRate * 100) + "%）";
+    }
+
+    // PHASE 4: register a normal shot and award combos for good sequences
+    void RegisterShot(bool isP1, int shotType, float aim)
+    {
+        int sIdx = isP1 ? 0 : 1;
+        int tIdx = TypeIndex(shotType);
+        shotStats[sIdx, tIdx]++;
+        lastTypeIdx[sIdx] = tIdx;
+
+        // PHASE 5: CPU adapts when player 1 overuses one shot type
+        if (isP1 && !twoPlayer)
+        {
+            if (aim < -0.3f) aimLeftCount++;
+            else if (aim > 0.3f) aimRightCount++;
+
+            int total = shotStats[0, 0] + shotStats[0, 1] + shotStats[0, 2];
+            if (total >= 6)
+            {
+                int[] rawByIdx = new int[3] { 0, 1, 3 };
+                for (int i = 0; i < 3; i++)
+                {
+                    float share = (float)shotStats[0, i] / total;
+                    if (share >= 0.55f && cpuAdaptType != rawByIdx[i])
+                    {
+                        cpuAdaptType = rawByIdx[i];
+                        message = "CPUが戦術を変更！" + TypeName(cpuAdaptType) + "を警戒し始めた";
+                    }
+                }
+            }
+        }
+
+        int stage = isP1 ? seqStage1 : seqStage2;
+        int prevCorner = isP1 ? prevCorner1 : prevCorner2;
+
+        if (shotType == 0)
+        {
+            stage = 1;
+        }
+        else if (shotType == 3)
+        {
+            if (stage == 1)
+            {
+                stage = 2;
+                AwardCombo(isP1, "前後コンボ！", 15);
+            }
+            else
+            {
+                stage = 0;
+            }
+        }
+        else if (shotType == 1)
+        {
+            if (stage == 2)
+            {
+                stage = 0;
+                AwardCombo(isP1, "組み立てスマッシュ！！", 30);
+            }
+            else
+            {
+                stage = 0;
+            }
+        }
+
+        if (Mathf.Abs(aim) > 0.3f)
+        {
+            int sign = aim > 0f ? 1 : -1;
+            if (prevCorner != 0 && sign != prevCorner)
+            {
+                AwardCombo(isP1, "左右コンボ！", 15);
+            }
+            prevCorner = sign;
+        }
+
+        if (isP1) { seqStage1 = stage; prevCorner1 = prevCorner; }
+        else { seqStage2 = stage; prevCorner2 = prevCorner; }
+    }
+
+    void AwardCombo(bool isP1, string comboName, int gaugeBonus)
+    {
+        if (isP1)
+        {
+            combo1++;
+            special1 = Mathf.Min(100f, special1 + gaugeBonus);
+            message = "1P " + comboName + " 必殺ゲージ+" + gaugeBonus;
+        }
+        else
+        {
+            combo2++;
+            special2 = Mathf.Min(100f, special2 + gaugeBonus);
+            message = "2P " + comboName + " 必殺ゲージ+" + gaugeBonus;
+        }
+    }
+
+    void ResetRallyCombos()
+    {
+        seqStage1 = 0;
+        seqStage2 = 0;
+        prevCorner1 = 0;
+        prevCorner2 = 0;
+        combo1 = 0;
+        combo2 = 0;
+    }
+
+    float HitRange(int shotType, bool isP1)
+    {
+        float r = 1.9f;
+        if (shotType == 1) r = 1.4f;
+        else if (shotType == 3) r = 1.7f;
+        int type = isP1 ? charType1 : charType2;
+        if (type == 3) r *= 1.25f;
+        return r;
+    }
+
+    void TryHit(bool isPlayer1, int shotType, float power)
+    {
+        if (!flying) return;
+        Vector3 pos = shuttle.transform.position;
+        if (isPlayer1)
+        {
+            if (!toPlayerSide) return;
+            float d = DistanceXZ(playerFig.root.transform.position, pos);
+            if (d < HitRange(shotType, true))
+            {
+                rallyHits++;
+                if (specialThreat == 0) { Awaken(0, "必殺返球！"); specialThreat = -1; }
+                special1 = Mathf.Min(100f, special1 + (charType1 == 5 ? 30f : 25f));
+                float aim = Input.GetAxis("Horizontal");
+                float aimF = Input.GetAxis("Vertical");
+                RegisterShot(true, shotType, aim);
+                SendTo(false, shotType, power, aim, aimF, stamina1);
+            }
+        }
+        else
+        {
+            if (toPlayerSide) return;
+            float d = DistanceXZ(cpuFig.root.transform.position, pos);
+            if (d < HitRange(shotType, false))
+            {
+                rallyHits++;
+                if (specialThreat == 1) { Awaken(1, "必殺返球！"); specialThreat = -1; }
+                special2 = Mathf.Min(100f, special2 + (charType2 == 5 ? 30f : 25f));
+                float aim = 0f;
+                if (Input.GetKey(KeyCode.LeftArrow)) aim = -1f;
+                if (Input.GetKey(KeyCode.RightArrow)) aim = 1f;
+                float aimF = 0f;
+                if (Input.GetKey(KeyCode.DownArrow)) aimF = 1f;
+                if (Input.GetKey(KeyCode.UpArrow)) aimF = -1f;
+                RegisterShot(false, shotType, aim);
+                SendTo(true, shotType, power, aim, aimF, stamina2);
+            }
+        }
+    }
+
+    void MoveShuttle()
+    {
+        if (!flying)
+        {
+            landingMarker.SetActive(false);
+            serveTimer -= Time.deltaTime;
+            if (serveTimer <= 0f)
+            {
+                SendTo(true, 0, 0f, 0f, 0f, 100f);
+            }
+            return;
+        }
+
+        flyTime += Time.deltaTime;
+        float t = Mathf.Clamp01(flyTime / flyDuration);
+
+        // PHANTOM DROP: partway through the flight, the shuttle suddenly drops near the net
+        if (phantomActive && !phantomSwitched && t >= 0.55f)
+        {
+            phantomSwitched = true;
+            flyStart = shuttle.transform.position;
+            flyTarget = phantomRealTarget;
+            flyTime = 0f;
+            flyDuration = 0.32f;
+            flyArc = 0.25f;
+            t = 0f;
+        }
+
+        Vector3 pos = Vector3.Lerp(flyStart, flyTarget, t);
+        pos.y = Mathf.Lerp(1.2f, 0.2f, t) + Mathf.Sin(t * Mathf.PI) * flyArc;
+        shuttle.transform.position = pos;
+        shadow.transform.position = new Vector3(pos.x, 0.06f, pos.z);
+
+        landingMarker.SetActive(true);
+        float pulse = 1f + Mathf.Sin(Time.time * 10f) * 0.15f;
+        landingMarker.transform.localScale = new Vector3(pulse, 0.04f, pulse);
+        // Mirage shows a fake marker; phantom shows the fake deep point until it switches
+        Vector3 markerPos = mirageActive ? mirageFakeTarget : flyTarget;
+        landingMarker.transform.position = new Vector3(markerPos.x, 0.05f, markerPos.z);
+
+        Vector3 dir = pos - prevShuttlePos;
+        if (dir.sqrMagnitude > 0.0001f)
+        {
+            shuttle.transform.rotation = Quaternion.LookRotation(dir);
+        }
+        prevShuttlePos = pos;
+
+        // Special moves: cost 50 gauge, or all 100 for the MAX version
+        if (toPlayerSide)
+        {
+            int spType = -1;
+            if (Input.GetKeyDown(KeyCode.Z)) spType = 2;
+            if (Input.GetKeyDown(KeyCode.V)) spType = 4;
+            if (Input.GetKeyDown(KeyCode.B)) spType = 5;
+            if (spType >= 0 && special1 >= 50f
+                && DistanceXZ(playerFig.root.transform.position, pos) < 2.1f)
+            {
+                bool maxVer = special1 >= 100f;
+                special1 = maxVer ? 0f : special1 - 50f;
+                message = SpecialName(spType) + (maxVer ? " MAX!" : "") + "（1P）";
+                SendSpecial(false, spType, maxVer, Input.GetAxis("Horizontal"), Input.GetAxis("Vertical"), stamina1);
+                return;
+            }
+        }
+        else
+        {
+            if (twoPlayer)
+            {
+                int spType = -1;
+                if (Input.GetKeyDown(KeyCode.Comma)) spType = 2;
+                if (Input.GetKeyDown(KeyCode.N)) spType = 4;
+                if (Input.GetKeyDown(KeyCode.M)) spType = 5;
+                if (spType >= 0 && special2 >= 50f
+                    && DistanceXZ(cpuFig.root.transform.position, pos) < 2.1f)
+                {
+                    bool maxVer = special2 >= 100f;
+                    special2 = maxVer ? 0f : special2 - 50f;
+                    message = SpecialName(spType) + (maxVer ? " MAX!" : "") + "（2P）";
+                    float aim = 0f;
+                    if (Input.GetKey(KeyCode.LeftArrow)) aim = -1f;
+                    if (Input.GetKey(KeyCode.RightArrow)) aim = 1f;
+                    float aimF = 0f;
+                    if (Input.GetKey(KeyCode.DownArrow)) aimF = 1f;
+                    if (Input.GetKey(KeyCode.UpArrow)) aimF = -1f;
+                    SendSpecial(true, spType, maxVer, aim, aimF, stamina2);
+                    return;
+                }
+            }
+            else
+            {
+                float d = DistanceXZ(cpuFig.root.transform.position, pos);
+                if (d < 1.6f && !cpuWillMiss)
+                {
+                    // CPU aims away from the player half the time
+                    float aim = 0f;
+                    if (Random.value < 0.5f)
+                    {
+                        aim = playerFig.root.transform.position.x > 0f ? -1f : 1f;
+                    }
+                    SendTo(true, 0, Random.Range(0f, 0.5f), aim, 0f, 60f);
+                    rallyHits++;
+                    shotStats[1, 0]++;
+                    lastTypeIdx[1] = 0;
+                    if (flyTarget.x < -0.5f) cpuRetLeft++;
+                    else if (flyTarget.x > 0.5f) cpuRetRight++;
+                    return;
+                }
+            }
+        }
+
+        if (t >= 1f)
+        {
+            flying = false;
+            phantomActive = false;
+            mirageActive = false;
+            int scorer = toPlayerSide ? 1 : 0;
+            if (lastTypeIdx[scorer] >= 0) winStats[scorer, lastTypeIdx[scorer]]++;
+            if (scorer == 0) { pointStreak1++; pointStreak2 = 0; }
+            else { pointStreak2++; pointStreak1 = 0; }
+            int streakNow = scorer == 0 ? pointStreak1 : pointStreak2;
+            if (streakNow >= 3) Awaken(scorer, "3連続得点！");
+            if (rallyHits >= 10) Awaken(scorer, "ロングラリー制覇！");
+            rallyHits = 0;
+            specialThreat = -1;
+            ResetRallyCombos();
+            if (toPlayerSide)
+            {
+                cpuScore++;
+                message = twoPlayer ? "2Pの点！" : "CPUの点！";
+            }
+            else
+            {
+                playerScore++;
+                message = twoPlayer ? "1Pの点！" : "あなたの点！";
+            }
+            if (playerScore >= 5 || cpuScore >= 5)
+            {
+                gameOver = true;
+                if (twoPlayer)
+                {
+                    message = playerScore >= 5 ? "1Pの勝ち！ Rで再戦" : "2Pの勝ち！ Rで再戦";
+                }
+                else
+                {
+                    message = playerScore >= 5 ? "勝ち！ Rで再戦" : "負け… Rで再戦";
+                }
+            }
+            serveTimer = 1.5f;
+        }
+    }
+
+    private bool pendingSpecialMax = false;
+
+    string SpecialName(int shotType)
+    {
+        if (shotType == 2) return "THUNDER SMASH!";
+        if (shotType == 4) return "PHANTOM DROP!";
+        return "MIRAGE SHOT!";
+    }
+
+    void SendSpecial(bool toPlayer, int shotType, bool maxVer, float aim, float aimF, float stamina)
+    {
+        pendingSpecialMax = maxVer;
+        int sIdx = toPlayer ? 1 : 0;
+        shotStats[sIdx, 3]++;
+        lastTypeIdx[sIdx] = 3;
+        SendTo(toPlayer, shotType, maxVer ? 1f : 0.5f, aim, aimF, stamina);
+        specialThreat = toPlayer ? 0 : 1;
+    }
+
+    // shotType: 0 = clear, 1 = smash, 2 = thunder, 3 = drop, 4 = phantom, 5 = mirage
+    // aim: -1..1 left/right, aimF: -1..1 (positive = deep, negative = short)
+    // shooterStamina affects accuracy (PHASE 1: stamina-based scatter)
+    void SendTo(bool toPlayer, int shotType, float power, float aim, float aimF, float shooterStamina)
+    {
+        flyStart = shuttle.transform.position;
+        toPlayerSide = toPlayer;
+        float dirSign = toPlayer ? -1f : 1f;
+        bool spMax = pendingSpecialMax;
+        pendingSpecialMax = false;
+        specialThreat = -1;
+        phantomActive = false;
+        phantomSwitched = false;
+        mirageActive = false;
+
+        float targetX;
+        if (Mathf.Abs(aim) > 0.3f)
+        {
+            targetX = Mathf.Sign(aim) * Random.Range(2.8f, 3.8f);
+        }
+        else
+        {
+            targetX = Random.Range(-3.6f, 3.6f);
+        }
+
+        float targetZ;
+        if (shotType == 3)
+        {
+            if (aimF > 0.3f) targetZ = dirSign * Random.Range(1.9f, 2.6f);
+            else if (aimF < -0.3f) targetZ = dirSign * Random.Range(0.7f, 1.2f);
+            else targetZ = dirSign * Random.Range(1.0f, 1.9f);
+        }
+        else
+        {
+            if (aimF > 0.3f) targetZ = dirSign * Random.Range(5.8f, 6.5f);
+            else if (aimF < -0.3f) targetZ = dirSign * Random.Range(3.0f, 4.0f);
+            else targetZ = dirSign * Random.Range(4.2f, 6.2f);
+        }
+
+        // Accuracy: low stamina = more scatter, high charge = less scatter
+        float scatter = 0.3f;
+        if (shooterStamina < 25f) scatter = 1.2f;
+        else if (shooterStamina < 50f) scatter = 0.7f;
+        scatter *= (1f - 0.5f * power);
+        bool shooterAwake = toPlayer ? (awakenTime2 > 0f) : (awakenTime1 > 0f);
+        if (shooterAwake) scatter *= 0.4f;
+        scatter *= ScatterMul(toPlayer ? charType2 : charType1);
+        // POWER type: smashes and thunder fly faster
+        if ((shotType == 1 || shotType == 2) && (toPlayer ? charType2 : charType1) == 0)
+        {
+            // applied after flyDuration is set below via powerFactor
+            power = Mathf.Min(1.3f, power + 0.3f);
+        }
+        targetX = Mathf.Clamp(targetX + Random.Range(-scatter, scatter), -4.2f, 4.2f);
+        float scatteredZ = Mathf.Abs(targetZ) + Random.Range(-scatter, scatter);
+        targetZ = dirSign * Mathf.Clamp(scatteredZ, 0.6f, 6.8f);
+
+        flyTarget = new Vector3(targetX, 0.2f, targetZ);
+        flyTime = 0f;
+        featherMat.color = Color.white;
+
+        // Phantom: the visible flight aims deep, the real target is a sudden drop at the net
+        if (shotType == 4)
+        {
+            float realX = Mathf.Abs(aim) > 0.3f ? Mathf.Sign(aim) * Random.Range(1.6f, 2.6f) : Random.Range(-2.2f, 2.2f);
+            phantomRealTarget = new Vector3(realX, 0.2f, dirSign * Random.Range(1.0f, 1.7f));
+            phantomActive = true;
+        }
+        // Mirage: the landing marker and the CPU chase a fake point on the opposite side
+        if (shotType == 5)
+        {
+            float fakeX = (targetX >= 0f ? -1f : 1f) * Random.Range(2.6f, 3.8f);
+            mirageFakeTarget = new Vector3(fakeX, 0.2f, dirSign * Random.Range(4.2f, 6.2f));
+            mirageActive = true;
+        }
+
+        if (shotType == 2)
+        {
+            flyDuration = (spMax ? 0.22f : 0.28f) * ((toPlayer ? charType2 : charType1) == 0 ? 0.85f : 1f);
+            flyArc = 0.5f;
+            cpuWillMiss = Random.value < (spMax ? 0.95f : 0.85f);
+            featherMat.color = new Color(1f, 0.4f, 0f);
+        }
+        else if (shotType == 4)
+        {
+            flyDuration = 1.0f;
+            flyArc = 3f;
+            cpuWillMiss = Random.value < (spMax ? 0.35f : 0.2f);
+            featherMat.color = new Color(0.7f, 0.3f, 1f);
+        }
+        else if (shotType == 5)
+        {
+            flyDuration = 1.05f;
+            flyArc = 2.6f;
+            cpuWillMiss = Random.value < (spMax ? 0.3f : 0.15f);
+            featherMat.color = new Color(0.3f, 1f, 0.6f);
+        }
+        else if (shotType == 1)
+        {
+            flyDuration = 0.45f * (1f - 0.25f * power);
+            flyArc = 0.8f;
+            cpuWillMiss = Random.value < 0.55f + 0.3f * power;
+        }
+        else if (shotType == 3)
+        {
+            flyDuration = 0.9f;
+            flyArc = 1.6f;
+            // Drop works when the opponent is deep in their court
+            Vector3 oppPos = toPlayer ? playerFig.root.transform.position : cpuFig.root.transform.position;
+            float oppDepth = Mathf.Abs(oppPos.z);
+            cpuWillMiss = Random.value < (oppDepth > 4f ? 0.55f : 0.15f);
+        }
+        else
+        {
+            flyDuration = 1.15f * (1f - 0.35f * power);
+            flyArc = 3f;
+            cpuWillMiss = Random.value < 0.25f + 0.3f * power;
+        }
+
+        // PHASE 2 feint resolution (player 1 shots against the CPU)
+        if (!toPlayer && !twoPlayer)
+        {
+            if (pendingFeint)
+            {
+                feintStreak++;
+                cpuReactDelay = feintStreak >= 3 ? 0.08f : (feintStreak == 2 ? 0.22f : 0.35f);
+                if (charType1 == 4) cpuReactDelay += 0.15f;
+                if (Random.value < 0.25f) cpuWillMiss = true;
+                message = feintStreak >= 3 ? "フェイント…読まれている！" : "フェイント成功！";
+            }
+            else
+            {
+                feintStreak = 0;
+                cpuReactDelay = 0f;
+            }
+        }
+        pendingFeint = false;
+
+        // PHASE 5: an adapted CPU sometimes saves shots of the type it is watching for
+        if (!toPlayer && !twoPlayer && shotType == cpuAdaptType && cpuWillMiss && Random.value < 0.6f)
+        {
+            cpuWillMiss = false;
+        }
+        flying = true;
+    }
+
+    float DistanceXZ(Vector3 a, Vector3 b)
+    {
+        float dx = a.x - b.x;
+        float dz = a.z - b.z;
+        return Mathf.Sqrt(dx * dx + dz * dz);
+    }
+
+    void OnGUI()
+    {
+        // Compact HUD: only the essentials. Full help is behind the H key.
+        string rightName = twoPlayer ? "2P" : "CPU";
+        GUI.Label(new Rect(10, 10, 500, 30), "1P " + playerScore + " - " + cpuScore + " " + rightName);
+        GUI.Label(new Rect(10, 40, 500, 30), "1P " + charNames[charType1] + " / 必殺 " + (int)special1 + "% / 体力 " + (int)stamina1);
+        if (twoPlayer)
+        {
+            GUI.Label(new Rect(10, 70, 500, 30), "2P " + charNames[charType2] + " / 必殺 " + (int)special2 + "% / 体力 " + (int)stamina2);
+        }
+        else
+        {
+            GUI.Label(new Rect(10, 70, 500, 30), rightName + " " + charNames[charType2]);
+        }
+        if (message != "")
+        {
+            GUI.Label(new Rect(10, 100, 600, 30), message);
+        }
+        if (awakenTime1 > 0f) GUI.Label(new Rect(10, 130, 400, 30), "1P 覚醒中！ あと" + (int)awakenTime1 + "秒");
+        if (awakenTime2 > 0f) GUI.Label(new Rect(10, 160, 400, 30), rightName + " 覚醒中！ あと" + (int)awakenTime2 + "秒");
+
+        // One analysis line only
+        string analysis = "";
+        if (!twoPlayer)
+        {
+            analysis = WeaknessText(0);
+            if (cpuAdaptType >= 0) analysis = "CPU警戒中: " + TypeName(cpuAdaptType);
+            if (feintStreak >= 3) analysis = "CPUがフェイントを警戒中…";
+        }
+        else
+        {
+            analysis = WeaknessText(0);
+            string w1 = WeaknessText(1);
+            if (w1 != "") analysis = analysis == "" ? w1 : analysis + " / " + w1;
+        }
+        if (analysis != "") GUI.Label(new Rect(10, 190, 700, 30), analysis);
+
+        if (showHelp)
+        {
+            GUI.Label(new Rect(10, 230, 760, 30), "1P: WASD移動, Shift=ダッシュ, スペース=クリア, X=スマッシュ, C=ドロップ, Z/V/B=必殺, T=キャラ変更");
+            GUI.Label(new Rect(10, 260, 760, 30), "2P: 矢印移動, 右Shift=ダッシュ, Enter=クリア, /=スマッシュ, .=ドロップ, ,/N/M=必殺, Y=キャラ変更");
+            GUI.Label(new Rect(10, 290, 760, 30), "モード: 1=CPU戦, 2=2人対戦, R=再戦, H=ヘルプ表示/非表示");
+        }
+    }
+}
