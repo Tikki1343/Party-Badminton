@@ -120,6 +120,13 @@ public class BadmintonGame : MonoBehaviour
     private NetworkRunner runner;
     private string onlineStatus = "";
 
+    // PHASE 8 online match: position sync (shuttle sync comes later)
+    public NetworkObject netSyncPrefab;
+    private NetSync netSync;
+    private bool onlineMatch = false;
+    private bool iAmP1 = false;
+    private string syncStatus = "未開始";
+
     void Start()
     {
         // Ground (navy), wide and long
@@ -127,7 +134,7 @@ public class BadmintonGame : MonoBehaviour
         court.name = "Court";
         court.transform.position = Vector3.zero;
         court.transform.localScale = new Vector3(1.05f, 1f, 3f);
-        court.GetComponent<Renderer>().material.color = new Color(0.1f, 0.16f, 0.3f);
+        SetMat(court, new Color(0.1f, 0.16f, 0.3f));
 
         // Court lines (white)
         MakeLine("LineLeft", new Vector3(-4.5f, 0.02f, 0f), new Vector3(0.08f, 0.02f, 14f));
@@ -143,7 +150,7 @@ public class BadmintonGame : MonoBehaviour
         net.name = "Net";
         net.transform.position = new Vector3(0f, 1f, 0f);
         net.transform.localScale = new Vector3(9.2f, 1f, 0.06f);
-        net.GetComponent<Renderer>().material.color = new Color(0.9f, 0.9f, 0.9f);
+        SetMat(net, new Color(0.9f, 0.9f, 0.9f));
 
         // Stick-figure players with rackets
         playerFig = MakePlayer("Player", new Vector3(0f, 0f, -5f), new Color(0f, 0.9f, 1f));
@@ -163,14 +170,14 @@ public class BadmintonGame : MonoBehaviour
         cork.transform.SetParent(shuttle.transform);
         cork.transform.localPosition = new Vector3(0f, 0f, 0.18f);
         cork.transform.localScale = new Vector3(0.22f, 0.22f, 0.22f);
-        cork.GetComponent<Renderer>().material.color = new Color(0.85f, 0.6f, 0.35f);
+        SetMat(cork, new Color(0.85f, 0.6f, 0.35f));
         GameObject feather = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
         feather.transform.SetParent(shuttle.transform);
         feather.transform.localPosition = new Vector3(0f, 0f, -0.12f);
         feather.transform.localRotation = Quaternion.Euler(90f, 0f, 0f);
         feather.transform.localScale = new Vector3(0.34f, 0.2f, 0.34f);
-        featherMat = feather.GetComponent<Renderer>().material;
-        featherMat.color = Color.white;
+        featherMat = Mat(Color.white);
+        feather.GetComponent<Renderer>().material = featherMat;
         shuttle.transform.position = new Vector3(0f, 1.2f, 5f);
         prevShuttlePos = shuttle.transform.position;
 
@@ -178,14 +185,14 @@ public class BadmintonGame : MonoBehaviour
         shadow = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
         shadow.name = "ShuttleShadow";
         shadow.transform.localScale = new Vector3(0.5f, 0.05f, 0.5f);
-        shadow.GetComponent<Renderer>().material.color = Color.black;
+        SetMat(shadow, Color.black);
         shadow.transform.position = new Vector3(0f, 0.06f, 5f);
 
         // Landing marker (orange circle where the shuttle will land)
         landingMarker = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
         landingMarker.name = "LandingMarker";
         landingMarker.transform.localScale = new Vector3(1f, 0.04f, 1f);
-        landingMarker.GetComponent<Renderer>().material.color = new Color(1f, 0.35f, 0f);
+        SetMat(landingMarker, new Color(1f, 0.35f, 0f));
         landingMarker.SetActive(false);
 
         // Fixed camera behind the player
@@ -194,7 +201,29 @@ public class BadmintonGame : MonoBehaviour
         {
             cam.transform.position = new Vector3(0f, 8f, -14.5f);
             cam.transform.LookAt(new Vector3(0f, 0f, 1f));
+            cam.clearFlags = CameraClearFlags.SolidColor;
+            cam.backgroundColor = new Color(0.55f, 0.65f, 0.75f);
         }
+    }
+
+    // Explicit materials: builds can strip the primitives' default material, so create our own.
+    private static Material protoMat;
+    static Material Mat(Color c)
+    {
+        if (protoMat == null)
+        {
+            Shader sh = Shader.Find("Universal Render Pipeline/Lit");
+            if (sh == null) sh = Shader.Find("Standard");
+            if (sh == null) sh = Shader.Find("Legacy Shaders/Diffuse");
+            protoMat = new Material(sh);
+        }
+        Material m = new Material(protoMat);
+        m.color = c;
+        return m;
+    }
+    static void SetMat(GameObject go, Color c)
+    {
+        go.GetComponent<Renderer>().material = Mat(c);
     }
 
     GameObject MakeRing(Color color)
@@ -202,7 +231,7 @@ public class BadmintonGame : MonoBehaviour
         GameObject ring = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
         ring.name = "ChargeRing";
         ring.transform.localScale = new Vector3(0.2f, 0.03f, 0.2f);
-        ring.GetComponent<Renderer>().material.color = color;
+        SetMat(ring, color);
         ring.SetActive(false);
         return ring;
     }
@@ -213,7 +242,7 @@ public class BadmintonGame : MonoBehaviour
         line.name = objName;
         line.transform.position = pos;
         line.transform.localScale = scale;
-        line.GetComponent<Renderer>().material.color = Color.white;
+        SetMat(line, Color.white);
     }
 
     void MakePost(Vector3 pos)
@@ -222,7 +251,7 @@ public class BadmintonGame : MonoBehaviour
         post.name = "NetPost";
         post.transform.position = pos;
         post.transform.localScale = new Vector3(0.12f, 0.75f, 0.12f);
-        post.GetComponent<Renderer>().material.color = Color.gray;
+        SetMat(post, Color.gray);
     }
 
     Transform MakeLimb(GameObject parent, Vector3 shoulderPos, float length, float thickness, Color color)
@@ -234,7 +263,7 @@ public class BadmintonGame : MonoBehaviour
         limb.transform.SetParent(pivot.transform);
         limb.transform.localPosition = new Vector3(0f, -length / 2f, 0f);
         limb.transform.localScale = new Vector3(thickness, length / 2f, thickness);
-        limb.GetComponent<Renderer>().material.color = color;
+        SetMat(limb, color);
         return pivot.transform;
     }
 
@@ -250,14 +279,14 @@ public class BadmintonGame : MonoBehaviour
         body.transform.SetParent(root.transform);
         body.transform.localPosition = new Vector3(0f, 1.15f, 0f);
         body.transform.localScale = new Vector3(0.16f, 0.45f, 0.16f);
-        body.GetComponent<Renderer>().material.color = color;
+        SetMat(body, color);
 
         GameObject head = GameObject.CreatePrimitive(PrimitiveType.Sphere);
         head.transform.SetParent(root.transform);
         head.transform.localPosition = new Vector3(0f, 1.85f, 0f);
         head.transform.localScale = new Vector3(0.42f, 0.42f, 0.42f);
-        fig.headMat = head.GetComponent<Renderer>().material;
-        fig.headMat.color = new Color(1f, 0.85f, 0.7f);
+        fig.headMat = Mat(new Color(1f, 0.85f, 0.7f));
+        head.GetComponent<Renderer>().material = fig.headMat;
 
         fig.armL = MakeLimb(root, new Vector3(-0.22f, 1.5f, 0f), 0.65f, 0.09f, color);
         fig.armR = MakeLimb(root, new Vector3(0.22f, 1.5f, 0f), 0.65f, 0.09f, color);
@@ -268,14 +297,14 @@ public class BadmintonGame : MonoBehaviour
         handle.transform.SetParent(fig.armR);
         handle.transform.localPosition = new Vector3(0f, -0.8f, 0.05f);
         handle.transform.localScale = new Vector3(0.05f, 0.2f, 0.05f);
-        handle.GetComponent<Renderer>().material.color = Color.gray;
+        SetMat(handle, Color.gray);
 
         GameObject racketHead = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
         racketHead.transform.SetParent(fig.armR);
         racketHead.transform.localPosition = new Vector3(0f, -1.15f, 0.05f);
         racketHead.transform.localRotation = Quaternion.Euler(90f, 0f, 0f);
         racketHead.transform.localScale = new Vector3(0.6f, 0.03f, 0.6f);
-        racketHead.GetComponent<Renderer>().material.color = new Color(0.8f, 0.8f, 0.8f);
+        SetMat(racketHead, new Color(0.8f, 0.8f, 0.8f));
 
         return fig;
     }
@@ -414,10 +443,18 @@ public class BadmintonGame : MonoBehaviour
             inStartScreen = true;
             flying = false;
             message = "";
+            onlineMatch = false;
+            if (shuttle != null) shuttle.SetActive(true);
         }
 
         // Start screen: freeze the match until a mode is chosen
         if (inStartScreen) return;
+
+        if (onlineMatch)
+        {
+            UpdateOnline();
+            return;
+        }
 
         if (gameOver)
         {
@@ -1179,6 +1216,57 @@ public class BadmintonGame : MonoBehaviour
         }
     }
 
+    void StartOnlineMatch()
+    {
+        int minId = int.MaxValue;
+        foreach (PlayerRef p in runner.ActivePlayers)
+        {
+            if (p.PlayerId < minId) minId = p.PlayerId;
+        }
+        iAmP1 = runner.LocalPlayer.PlayerId == minId;
+        onlineMatch = true;
+        inStartScreen = false;
+        ResetMatch();
+        flying = false;
+        if (shuttle != null) shuttle.SetActive(false);
+        message = iAmP1 ? "オンライン対戦！ あなたは1P（動きの同期テスト）" : "オンライン対戦！ あなたは2P（動きの同期テスト）";
+        SpawnNetSync();
+    }
+
+    async void SpawnNetSync()
+    {
+        if (!iAmP1) { syncStatus = "2P側はスポーンしない"; return; }
+        if (netSyncPrefab == null) { syncStatus = "プレハブ未設定"; return; }
+        if (runner == null) { syncStatus = "ランナーなし"; return; }
+        syncStatus = "スポーン中...";
+        try
+        {
+            NetworkObject obj = await runner.SpawnAsync(netSyncPrefab, Vector3.zero, Quaternion.identity, runner.LocalPlayer);
+            if (obj != null) { netSync = obj.GetComponent<NetSync>(); syncStatus = "スポーンOK"; }
+            else syncStatus = "スポーン結果なし";
+        }
+        catch (System.Exception ex)
+        {
+            syncStatus = "スポーン失敗: " + ex.Message;
+        }
+    }
+
+    void UpdateOnline()
+    {
+        MovePlayer1();
+        AnimateFigure(playerFig);
+        AnimateFigure(cpuFig);
+        if (netSync == null)
+        {
+            netSync = FindObjectOfType<NetSync>();
+            if (netSync == null) return;
+            syncStatus = "相手のを発見OK";
+        }
+        netSync.SetPosLocal(iAmP1 ? 1 : 2, playerFig.root.transform.position);
+        Vector3 rp = iAmP1 ? netSync.P2Pos : netSync.P1Pos;
+        cpuFig.root.transform.position = new Vector3(-rp.x, 0f, -rp.z);
+    }
+
     void OnGUI()
     {
         // Start screen (temporary simple version)
@@ -1210,6 +1298,13 @@ public class BadmintonGame : MonoBehaviour
             {
                 GUI.Label(new Rect(Screen.width / 2 - 100, Screen.height / 2 + 120, 300, 30), status);
             }
+            if (runner != null && runner.IsConnectedToServer && runner.SessionInfo != null && runner.SessionInfo.PlayerCount >= 2)
+            {
+                if (GUI.Button(new Rect(Screen.width / 2 - 80, Screen.height / 2 + 190, 160, 45), "オンライン対戦スタート"))
+                {
+                    StartOnlineMatch();
+                }
+            }
             GUI.Label(new Rect(Screen.width / 2 - 100, Screen.height / 2 + 150, 220, 30), "T / Y: キャラ変更");
             return;
         }
@@ -1225,6 +1320,10 @@ public class BadmintonGame : MonoBehaviour
         else
         {
             GUI.Label(new Rect(10, 70, 500, 30), rightName + " " + charNames[charType2]);
+        }
+        if (onlineMatch)
+        {
+            GUI.Label(new Rect(10, 130, 1200, 30), "同期状態: " + syncStatus);
         }
         if (message != "")
         {
