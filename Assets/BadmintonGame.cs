@@ -124,6 +124,33 @@ public class BadmintonGame : MonoBehaviour
     private int specialThreat = -1;
     private GameObject auraRing1;
     private GameObject auraRing2;
+    private GameObject guardRing1;
+    private GameObject guardRing2;
+    private float guardTime1 = 0f;
+    private float guardTime2 = 0f;
+    private bool guardMax1 = false;
+    private bool guardMax2 = false;
+    // Character-specific specials: [character, slot] -> move id (Z = slot 0, V = slot 1)
+    private readonly int[,] charMoves = new int[6, 2]
+    {
+        { 10, 11 }, { 18, 12 }, { 15, 16 }, { 13, 14 }, { 5, 17 }, { 19, 20 }
+    };
+    private float ironWallTime1 = 0f, ironWallTime2 = 0f;
+    private float syncTime1 = 0f, syncTime2 = 0f;
+    private int comboLeft1 = 0, comboLeft2 = 0, comboTotal1 = 3, comboTotal2 = 3;
+    private bool stepArmed1 = false, stepArmed2 = false, stepMax1 = false, stepMax2 = false;
+    private bool stepUsedFlight = false;
+    private int incomingType = -1;
+    private float curveBend = 0f;
+    private float shakeTime = 0f;
+    private GameObject syncRing1, syncRing2, ironRing1, ironRing2, burstRing;
+    private float burstT = 0f;
+    private Vector3 burstPos;
+    private GameObject[] ghosts = new GameObject[6];
+    private float[] ghostT = new float[6];
+    private float oppGuardDisplay = 0f;
+    private int lastGuardSeq = 0;
+    private AudioClip clipGuard;
 
     // PHASE 7 character types: 0 POWER, 1 SPEED, 2 TACTICAL, 3 DEFENSE, 4 TRICKSTER, 5 ALL ROUNDER
     private int charType1 = 5;
@@ -281,6 +308,27 @@ public class BadmintonGame : MonoBehaviour
         // Awakening aura rings (gold)
         auraRing1 = MakeRing(new Color(1f, 0.85f, 0.1f));
         auraRing2 = MakeRing(new Color(1f, 0.85f, 0.1f));
+        guardRing1 = MakeRing(new Color(0.3f, 1f, 0.45f));
+        guardRing2 = MakeRing(new Color(0.3f, 1f, 0.45f));
+        syncRing1 = MakeRing(new Color(1f, 0.95f, 0.8f));
+        syncRing2 = MakeRing(new Color(1f, 0.95f, 0.8f));
+        ironRing1 = MakeRing(new Color(0.2f, 0.9f, 0.8f));
+        ironRing2 = MakeRing(new Color(0.2f, 0.9f, 0.8f));
+        burstRing = MakeRing(new Color(1f, 0.5f, 0.15f));
+        burstRing.SetActive(false);
+        for (int i = 0; i < ghosts.Length; i++)
+        {
+            GameObject g = new GameObject("Ghost" + i);
+            GameObject body = GameObject.CreatePrimitive(PrimitiveType.Capsule);
+            body.transform.SetParent(g.transform);
+            body.transform.localPosition = new Vector3(0f, 0.95f, 0f);
+            body.transform.localScale = new Vector3(0.55f, 0.75f, 0.55f);
+            SetMat(body, new Color(0.65f, 0.9f, 1f));
+            Collider bc = body.GetComponent<Collider>();
+            if (bc != null) Destroy(bc);
+            g.SetActive(false);
+            ghosts[i] = g;
+        }
 
         // Shuttle: cork + feather, built as a small group
         shuttle = new GameObject("Shuttle");
@@ -535,6 +583,13 @@ public class BadmintonGame : MonoBehaviour
     {
         if (t == 6) return 0.42f;
         if (t == 7) return 0.50f;
+        if (t == 10) return 0.36f;
+        if (t == 11) return 0.55f;
+        if (t == 12) return 0.30f;
+        if (t == 13) return 0.28f;
+        if (t == 15) return 0.40f;
+        if (t == 16) return 0.44f;
+        if (t == 17) return 0.42f;
         if (t == 1) return 0.34f;
         if (t == 2) return 0.40f;
         if (t == 3) return 0.45f;
@@ -547,7 +602,7 @@ public class BadmintonGame : MonoBehaviour
         fig.swingT = 0f;
         fig.swingType = type;
         fig.swingBackhand = backhand;
-        if (type == 1 || type == 2) fig.jumpT = 0f;
+        if (type == 1 || type == 2 || type == 10) fig.jumpT = 0f;
     }
 
     // Piecewise keyframe sampling: values at p=0, impact, follow, 1
@@ -631,6 +686,13 @@ public class BadmintonGame : MonoBehaviour
             int t = fig.swingType;
             if (t == 6) { sx = Key4(p, 0.20f, 0.50f, -18f, -48f, -66f, 0f); tw = 6f; }
             else if (t == 7) { sx = Key4(p, 0.18f, 0.50f, -30f, -88f, -125f, 0f); tw = 10f; }
+            else if (t == 10) { sx = Key4(p, 0.16f, 0.42f, -195f, -115f, 40f, 0f); tw = 34f; }
+            else if (t == 11) { sx = Key4(p, 0.22f, 0.55f, -160f, -60f, -120f, 0f); tw = 14f; }
+            else if (t == 12) { sx = Key4(p, 0.15f, 0.45f, -95f, -70f, -35f, 0f); tw = 12f; }
+            else if (t == 13) { sx = Key4(p, 0.12f, 0.40f, -120f, -40f, 25f, 0f); tw = 16f; }
+            else if (t == 15) { sx = Key4(p, 0.20f, 0.50f, -55f, -38f, -30f, 0f); tw = 4f; }
+            else if (t == 16) { sx = Key4(p, 0.18f, 0.50f, -165f, -80f, 15f, 0f); tw = 38f; }
+            else if (t == 17) { sx = Key4(p, 0.18f, 0.50f, -140f, -30f, -90f, 0f); tw = -32f; }
             else if (t == 1) { sx = Key4(p, 0.14f, 0.45f, -175f, -105f, 30f, 0f); tw = 24f; }
             else if (t == 2) { sx = Key4(p, 0.14f, 0.45f, -178f, -108f, 40f, 0f); tw = 28f; }
             else if (t == 3) { sx = Key4(p, 0.20f, 0.55f, -55f, -32f, -8f, 0f); tw = 8f; }
@@ -735,6 +797,57 @@ public class BadmintonGame : MonoBehaviour
 
         ShowAura(auraRing1, playerFig.root.transform.position, awakenTime1 > 0f);
         ShowAura(auraRing2, cpuFig.root.transform.position, awakenTime2 > 0f);
+
+        if (guardTime1 > 0f) guardTime1 -= Time.deltaTime;
+        if (guardTime2 > 0f) guardTime2 -= Time.deltaTime;
+        if (oppGuardDisplay > 0f) oppGuardDisplay -= Time.deltaTime;
+        ShowAura(guardRing1, playerFig.root.transform.position, guardTime1 > 0f);
+        ShowAura(guardRing2, cpuFig.root.transform.position, onlineMatch ? oppGuardDisplay > 0f : guardTime2 > 0f);
+
+        if (ironWallTime1 > 0f) ironWallTime1 -= Time.deltaTime;
+        if (ironWallTime2 > 0f) ironWallTime2 -= Time.deltaTime;
+        if (syncTime1 > 0f) syncTime1 -= Time.deltaTime;
+        if (syncTime2 > 0f) syncTime2 -= Time.deltaTime;
+        ShowAura(ironRing1, playerFig.root.transform.position, ironWallTime1 > 0f);
+        ShowAura(ironRing2, cpuFig.root.transform.position, ironWallTime2 > 0f);
+        ShowAura(syncRing1, playerFig.root.transform.position, syncTime1 > 0f || comboLeft1 > 0);
+        ShowAura(syncRing2, cpuFig.root.transform.position, syncTime2 > 0f || comboLeft2 > 0);
+        for (int i = 0; i < ghosts.Length; i++)
+        {
+            if (ghostT[i] > 0f)
+            {
+                ghostT[i] -= Time.deltaTime;
+                if (ghostT[i] <= 0f) ghosts[i].SetActive(false);
+            }
+        }
+        if (burstT > 0f)
+        {
+            burstT -= Time.deltaTime;
+            float bs = 1f + (0.45f - burstT) * 7f;
+            burstRing.transform.localScale = new Vector3(bs, 0.05f, bs);
+            burstRing.transform.position = new Vector3(burstPos.x, 0.05f, burstPos.z);
+            if (burstT <= 0f) burstRing.SetActive(false);
+        }
+    }
+
+    void SpawnGhosts(Vector3 from, Vector3 to)
+    {
+        int idx = 0;
+        for (int i = 0; i < ghosts.Length && idx < 3; i++)
+        {
+            if (ghostT[i] > 0f) continue;
+            ghosts[i].transform.position = Vector3.Lerp(from, to, (idx + 1) * 0.25f);
+            ghosts[i].SetActive(true);
+            ghostT[i] = 0.35f;
+            idx++;
+        }
+    }
+
+    void StartBurst(Vector3 pos)
+    {
+        burstPos = pos;
+        burstT = 0.45f;
+        burstRing.SetActive(true);
     }
 
     void ShowAura(GameObject ring, Vector3 playerPos, bool active)
@@ -750,6 +863,19 @@ public class BadmintonGame : MonoBehaviour
 
     void Update()
     {
+        // Camera shake (overdrive smash, meteor landing)
+        if (shakeTime > 0f)
+        {
+            shakeTime -= Time.deltaTime;
+            Camera cam0 = Camera.main;
+            if (cam0 != null)
+            {
+                Vector3 off = Random.insideUnitSphere * 0.14f * Mathf.Clamp01(shakeTime / 0.3f);
+                off.z = 0f;
+                cam0.transform.position = new Vector3(off.x, 8f + off.y, -14.5f);
+                if (shakeTime <= 0f) cam0.transform.position = new Vector3(0f, 8f, -14.5f);
+            }
+        }
         // Character select: T cycles player 1, Y cycles player 2 / CPU. H toggles help text.
         if (Input.GetKeyDown(KeyCode.T)) SetCharType(0, (charType1 + 1) % 6);
         if (Input.GetKeyDown(KeyCode.Y)) SetCharType(1, (charType2 + 1) % 6);
@@ -845,6 +971,18 @@ public class BadmintonGame : MonoBehaviour
         cpuRetRight = 0;
         awakenTime1 = 0f;
         awakenTime2 = 0f;
+        guardTime1 = 0f;
+        guardTime2 = 0f;
+        oppGuardDisplay = 0f;
+        ironWallTime1 = 0f;
+        ironWallTime2 = 0f;
+        syncTime1 = 0f;
+        syncTime2 = 0f;
+        comboLeft1 = 0;
+        comboLeft2 = 0;
+        stepArmed1 = false;
+        stepArmed2 = false;
+        curveBend = 0f;
         awakenCool1 = 0f;
         awakenCool2 = 0f;
         pointStreak1 = 0;
@@ -877,6 +1015,8 @@ public class BadmintonGame : MonoBehaviour
     void MovePlayer1()
     {
         float speed = DashSpeed(ref stamina1, ref dashLock1, Input.GetKey(KeyCode.LeftShift) || touchDash, charType1 == 3 ? 1.5f : 1f);
+        if (syncTime1 > 0f) speed *= 1.15f;
+        if (ironWallTime1 > 0f) speed *= 1.1f;
         if (chargeType1 >= 0) speed *= (1f - 0.4f * charge1);
         if (awakenTime1 > 0f) speed *= 1.2f;
         speed *= MoveMul(charType1);
@@ -940,15 +1080,126 @@ public class BadmintonGame : MonoBehaviour
             else if (shownType1 == 1) guessZ = 4.2f;
             target = new Vector3(playerFig.root.transform.position.x * 0.6f, 0f, guessZ);
         }
-        float spd = (awakenTime2 > 0f ? cpuSpeed * 1.2f : cpuSpeed) * MoveMul(charType2) * CpuLevelSpeedMul();
+        float spd = (awakenTime2 > 0f ? cpuSpeed * 1.2f : cpuSpeed) * MoveMul(charType2) * CpuLevelSpeedMul() * (syncTime2 > 0f ? 1.15f : 1f) * (ironWallTime2 > 0f ? 1.1f : 1f);
         pos = Vector3.MoveTowards(pos, target, spd * Time.deltaTime);
         pos.x = Mathf.Clamp(pos.x, -4.3f, 4.3f);
         pos.z = Mathf.Clamp(pos.z, 0.4f, 14f);
         cpuFig.root.transform.position = pos;
     }
 
+    void TryGuard(int idx)
+    {
+        if (inStartScreen || gameOver) return;
+        if (idx == 0)
+        {
+            if (special1 < 50f || guardTime1 > 0f) return;
+            bool maxVer = special1 >= 100f;
+            special1 = maxVer ? 0f : special1 - 50f;
+            guardTime1 = maxVer ? 10f : 8f;
+            guardMax1 = maxVer;
+            message = maxVer ? "絶対ガード MAX！" : "絶対ガード！";
+            PlayClip(clipGuard, 0.8f);
+            if (onlineMatch && netSync != null) netSync.PublishGuard(iAmP1 ? 1 : 2, guardTime1);
+        }
+        else
+        {
+            if (special2 < 50f || guardTime2 > 0f) return;
+            bool maxVer = special2 >= 100f;
+            special2 = maxVer ? 0f : special2 - 50f;
+            guardTime2 = maxVer ? 10f : 8f;
+            guardMax2 = maxVer;
+            message = "CPUが絶対ガード！";
+            PlayClip(clipGuard, 0.8f);
+        }
+    }
+
+    void DoGuardReturn(int idx)
+    {
+        Vector3 sp = shuttle.transform.position;
+        if (idx == 0)
+        {
+            guardTime1 = 0f;
+            Vector3 from = playerFig.root.transform.position;
+            Vector3 dest = new Vector3(Mathf.Clamp(sp.x, -4.3f, 4.3f), 0f, Mathf.Clamp(sp.z, -6.9f, -0.5f));
+            playerFig.root.transform.position = dest;
+            SpawnGhosts(from, dest);
+            rallyHits++;
+            special1 = Mathf.Min(100f, special1 + 25f);
+            message = "ガード返球！";
+            SendTo(false, guardMax1 ? 12 : 0, 0.4f, P1AimX(), 0.3f, stamina1);
+        }
+        else
+        {
+            guardTime2 = 0f;
+            Vector3 from = cpuFig.root.transform.position;
+            Vector3 dest = new Vector3(Mathf.Clamp(sp.x, -4.3f, 4.3f), 0f, Mathf.Clamp(sp.z, 0.5f, 6.9f));
+            cpuFig.root.transform.position = dest;
+            SpawnGhosts(from, dest);
+            rallyHits++;
+            special2 = Mathf.Min(100f, special2 + 25f);
+            SendTo(true, guardMax2 ? 12 : 0, 0.4f, 0f, 0f, stamina2);
+        }
+    }
+
+    bool ActivateMove(int idx, int moveId)
+    {
+        float g = idx == 0 ? special1 : special2;
+        if (g < 50f) return false;
+        bool maxVer = g >= 100f;
+        StickFigure fig = idx == 0 ? playerFig : cpuFig;
+        if (moveId == 14)
+        {
+            if ((idx == 0 ? ironWallTime1 : ironWallTime2) > 0f) return false;
+            if (idx == 0) { special1 = maxVer ? 0f : special1 - 50f; ironWallTime1 = maxVer ? 12f : 8f; }
+            else { special2 = maxVer ? 0f : special2 - 50f; ironWallTime2 = maxVer ? 12f : 8f; }
+            message = "IRON WALL!" + (idx == 0 ? "" : "（CPU）");
+            PlayClip(clipGuard, 0.8f);
+            return true;
+        }
+        if (moveId == 20)
+        {
+            if ((idx == 0 ? syncTime1 : syncTime2) > 0f) return false;
+            if (idx == 0) { special1 = maxVer ? 0f : special1 - 50f; syncTime1 = maxVer ? 12f : 8f; }
+            else { special2 = maxVer ? 0f : special2 - 50f; syncTime2 = maxVer ? 12f : 8f; }
+            message = "PERFECT SYNC!" + (idx == 0 ? "" : "（CPU）");
+            PlayClip(clipSpecial, 0.6f);
+            return true;
+        }
+        if (moveId == 19)
+        {
+            if ((idx == 0 ? comboLeft1 : comboLeft2) > 0) return false;
+            if (idx == 0) { special1 = maxVer ? 0f : special1 - 50f; comboTotal1 = maxVer ? 4 : 3; comboLeft1 = comboTotal1; }
+            else { special2 = maxVer ? 0f : special2 - 50f; comboTotal2 = maxVer ? 4 : 3; comboLeft2 = comboTotal2; }
+            message = "INFINITY COMBO!" + (idx == 0 ? "" : "（CPU）");
+            PlayClip(clipSpecial, 0.6f);
+            return true;
+        }
+        if (moveId == 18)
+        {
+            bool incoming = idx == 0 ? toPlayerSide : !toPlayerSide;
+            if (!flying || !incoming) return false;
+            if (idx == 0 ? stepArmed1 : stepArmed2) return false;
+            if (idx == 0) { special1 = maxVer ? 0f : special1 - 50f; stepArmed1 = true; stepMax1 = maxVer; }
+            else { special2 = maxVer ? 0f : special2 - 50f; stepArmed2 = true; stepMax2 = maxVer; }
+            Vector3 from = fig.root.transform.position;
+            Vector3 dest = new Vector3(Mathf.Clamp(flyTarget.x, -4.3f, 4.3f), 0f,
+                idx == 0 ? Mathf.Clamp(flyTarget.z, -6.9f, -0.5f) : Mathf.Clamp(flyTarget.z, 0.5f, 6.9f));
+            fig.root.transform.position = dest;
+            SpawnGhosts(from, dest);
+            message = "PHANTOM STEP!" + (idx == 0 ? "" : "（CPU）");
+            PlayClip(clipSpecial, 0.6f);
+            return true;
+        }
+        return false;
+    }
+
     void UpdateCharge()
     {
+        // Guard (defensive special): B key or the guard touch button, usable any time
+        if (Input.GetKeyDown(KeyCode.B) || touchDown[5]) TryGuard(0);
+        // Character specials of the activation type fire from here; shot types fire in the flight code
+        if (Input.GetKeyDown(KeyCode.Z) || touchDown[2]) { int mv = charMoves[charType1, 0]; if (IsActivationMove(mv)) ActivateMove(0, mv); }
+        if (Input.GetKeyDown(KeyCode.V) || touchDown[4]) { int mv = charMoves[charType1, 1]; if (IsActivationMove(mv)) ActivateMove(0, mv); }
         // Player 1 shot keys: Space=clear(0), X=smash(1), C=drop(3)
         // First key pressed = shown motion. Pressing a different key mid-charge = feint (actual shot changes, motion stays).
         if (Input.GetKeyDown(KeyCode.Space) || touchDown[0]) StartOrFeint(ref chargeType1, ref shownType1, ref charge1, 0);
@@ -1177,6 +1428,10 @@ public class BadmintonGame : MonoBehaviour
         else if (shotType == 3) r = 1.7f;
         int type = isP1 ? charType1 : charType2;
         if (type == 3) r *= 1.25f;
+        if (isP1 && ironWallTime1 > 0f) r += 0.9f;
+        if (!isP1 && ironWallTime2 > 0f) r += 0.9f;
+        if (isP1 && syncTime1 > 0f) r += 0.3f;
+        if (!isP1 && syncTime2 > 0f) r += 0.3f;
         return r;
     }
 
@@ -1188,6 +1443,12 @@ public class BadmintonGame : MonoBehaviour
             return;
         }
         Vector3 pos = shuttle.transform.position;
+        // Smash needs height: a low shuttle turns the smash into a clear
+        if (shotType == 1 && pos.y < 1.5f)
+        {
+            shotType = 0;
+            if (isPlayer1) message = "低い球はスマッシュできない！";
+        }
         if (isPlayer1)
         {
             if (!toPlayerSide) return;
@@ -1346,13 +1607,14 @@ public class BadmintonGame : MonoBehaviour
             flyStart = shuttle.transform.position;
             flyTarget = phantomRealTarget;
             flyTime = 0f;
-            flyDuration = 0.32f;
+            flyDuration = 0.46f;
             flyArc = 0.25f;
             t = 0f;
         }
 
         Vector3 pos = Vector3.Lerp(flyStart, flyTarget, t);
         pos.y = Mathf.Lerp(1.2f, 0.2f, t) + Mathf.Sin(t * Mathf.PI) * flyArc;
+        if (curveBend != 0f) pos.x += Mathf.Sin(t * Mathf.PI) * curveBend;
         shuttle.transform.position = pos;
         shadow.transform.position = new Vector3(pos.x, 0.06f, pos.z);
 
@@ -1370,21 +1632,32 @@ public class BadmintonGame : MonoBehaviour
         }
         prevShuttlePos = pos;
 
-        // Special moves: cost 50 gauge, or all 100 for the MAX version
+        // CPU phantom step (SPEED): warp to a landing point it cannot reach in time
+        if (!toPlayerSide && !twoPlayer && charType2 == 1 && special2 >= 50f && !stepUsedFlight && !stepArmed2
+            && t > 0.3f && DistanceXZ(cpuFig.root.transform.position, flyTarget) > 2.6f)
+        {
+            if (ActivateMove(1, 18)) stepUsedFlight = true;
+        }
+
+        // Character shot specials: Z = slot 1, V = slot 2 (different moves per character)
         if (toPlayerSide)
         {
-            int spType = -1;
-            if (Input.GetKeyDown(KeyCode.Z) || touchDown[2]) spType = 2;
-            if (Input.GetKeyDown(KeyCode.V) || touchDown[4]) spType = 4;
-            if (Input.GetKeyDown(KeyCode.B) || touchDown[5]) spType = 5;
-            if (spType >= 0 && special1 >= 50f
+            int spSlot = -1;
+            if (Input.GetKeyDown(KeyCode.Z) || touchDown[2]) spSlot = 0;
+            if (Input.GetKeyDown(KeyCode.V) || touchDown[4]) spSlot = 1;
+            if (spSlot >= 0 && special1 >= 50f
                 && DistanceXZ(playerFig.root.transform.position, pos) < 2.1f)
             {
-                bool maxVer = special1 >= 100f;
-                special1 = maxVer ? 0f : special1 - 50f;
-                message = SpecialName(spType) + (maxVer ? " MAX!" : "") + "（1P）";
-                SendSpecial(false, spType, maxVer, P1AimX(), P1AimZ(), stamina1);
-                return;
+                int moveId = charMoves[charType1, spSlot];
+                bool reflectFail = moveId == 13 && !(incomingType == 1 || incomingType == 2 || incomingType == 10);
+                if (IsShotMove(moveId) && !reflectFail)
+                {
+                    bool maxVer = special1 >= 100f;
+                    special1 = maxVer ? 0f : special1 - 50f;
+                    message = SpecialName(moveId) + (maxVer ? " MAX!" : "") + "（1P）";
+                    SendSpecial(false, moveId, maxVer, P1AimX(), P1AimZ(), stamina1);
+                    return;
+                }
             }
         }
         else
@@ -1422,6 +1695,22 @@ public class BadmintonGame : MonoBehaviour
                     {
                         aim = playerFig.root.transform.position.x > 0f ? -1f : 1f;
                     }
+                    // CPU sometimes uses one of its character specials
+                    if (special2 >= 50f && Random.value < 0.35f)
+                    {
+                        int moveId = charMoves[charType2, Random.Range(0, 2)];
+                        bool reflectFail = moveId == 13 && !(incomingType == 1 || incomingType == 2 || incomingType == 10);
+                        if (IsShotMove(moveId) && !reflectFail)
+                        {
+                            bool maxVer = special2 >= 100f;
+                            special2 = maxVer ? 0f : special2 - 50f;
+                            message = SpecialName(moveId) + (maxVer ? " MAX!" : "") + "（CPU）";
+                            rallyHits++;
+                            SendSpecial(true, moveId, maxVer, aim, 0f, stamina2);
+                            return;
+                        }
+                        if (IsActivationMove(moveId) && moveId != 18) ActivateMove(1, moveId);
+                    }
                     SendTo(true, 0, Random.Range(0f, 0.5f), aim, 0f, 60f);
                     rallyHits++;
                     shotStats[1, 0]++;
@@ -1433,11 +1722,35 @@ public class BadmintonGame : MonoBehaviour
             }
         }
 
+        // Absolute guard and phantom step resolve just before the shuttle lands
+        if (t >= 0.9f)
+        {
+            if (toPlayerSide && guardTime1 > 0f) { DoGuardReturn(0); return; }
+            if (!toPlayerSide && guardTime2 > 0f) { DoGuardReturn(1); return; }
+        }
+        if (stepArmed1 && toPlayerSide && DistanceXZ(playerFig.root.transform.position, pos) < 1.4f)
+        {
+            stepArmed1 = false;
+            rallyHits++;
+            special1 = Mathf.Min(100f, special1 + 25f);
+            SendTo(false, stepMax1 ? 2 : 12, 0.5f, P1AimX(), P1AimZ(), stamina1);
+            return;
+        }
+        if (stepArmed2 && !toPlayerSide && DistanceXZ(cpuFig.root.transform.position, pos) < 1.4f)
+        {
+            stepArmed2 = false;
+            rallyHits++;
+            special2 = Mathf.Min(100f, special2 + 25f);
+            SendTo(true, stepMax2 ? 2 : 12, 0.5f, 0f, 0f, stamina2);
+            return;
+        }
+
         if (t >= 1f)
         {
             flying = false;
             phantomActive = false;
             mirageActive = false;
+            if (incomingType == 11) { StartBurst(flyTarget); shakeTime = 0.18f; }
             int scorer = toPlayerSide ? 1 : 0;
             if (lastTypeIdx[scorer] >= 0) winStats[scorer, lastTypeIdx[scorer]]++;
             if (scorer == 0) { pointStreak1++; pointStreak2 = 0; }
@@ -1491,9 +1804,47 @@ public class BadmintonGame : MonoBehaviour
 
     string SpecialName(int shotType)
     {
-        if (shotType == 2) return "THUNDER SMASH!";
+        if (shotType == 2) return "POWER SMASH!";
         if (shotType == 4) return "PHANTOM DROP!";
-        return "MIRAGE SHOT!";
+        if (shotType == 5) return "MIRAGE SHOT!";
+        if (shotType == 10) return "OVERDRIVE SMASH!";
+        if (shotType == 11) return "METEOR BREAK!";
+        if (shotType == 12) return "LIGHTNING DRIVE!";
+        if (shotType == 13) return "REFLECT COUNTER!";
+        if (shotType == 15) return "ZERO DISTANCE!";
+        if (shotType == 16) return "CURVE PHANTOM!";
+        if (shotType == 17) return "CHAOS BOUNCE!";
+        return "SPECIAL!";
+    }
+
+    string MoveShortName(int moveId)
+    {
+        if (moveId == 10) return "オーバー";
+        if (moveId == 11) return "メテオ";
+        if (moveId == 12) return "ライトニング";
+        if (moveId == 13) return "リフレクト";
+        if (moveId == 14) return "ウォール";
+        if (moveId == 15) return "ゼロ";
+        if (moveId == 16) return "カーブ";
+        if (moveId == 17) return "カオス";
+        if (moveId == 18) return "ステップ";
+        if (moveId == 19) return "コンボ";
+        if (moveId == 20) return "シンクロ";
+        if (moveId == 5) return "ミラージュ";
+        if (moveId == 4) return "ファントム";
+        if (moveId == 2) return "パワー";
+        return "必殺";
+    }
+
+    bool IsShotMove(int moveId)
+    {
+        return moveId == 2 || moveId == 4 || moveId == 5 || moveId == 10 || moveId == 11
+            || moveId == 12 || moveId == 13 || moveId == 15 || moveId == 16 || moveId == 17;
+    }
+
+    bool IsActivationMove(int moveId)
+    {
+        return moveId == 14 || moveId == 18 || moveId == 19 || moveId == 20;
     }
 
     void SendSpecial(bool toPlayer, int shotType, bool maxVer, float aim, float aimF, float stamina)
@@ -1511,7 +1862,29 @@ public class BadmintonGame : MonoBehaviour
     // shooterStamina affects accuracy (PHASE 1: stamina-based scatter)
     void SendTo(bool toPlayer, int shotType, float power, float aim, float aimF, float shooterStamina)
     {
+        // Serves cannot be smashes: a smash serve becomes a long serve
+        if (serveTargetActive && shotType == 1) shotType = 0;
         lastServeWasServe = false;
+        stepUsedFlight = false;
+        curveBend = 0f;
+        phantomActive = false;
+        phantomSwitched = false;
+        mirageActive = false;
+        if (toPlayer) stepArmed2 = false; else stepArmed1 = false;
+        // INFINITY COMBO: the hitter's next normal shots are upgraded in sequence
+        bool hitterCombo = toPlayer ? (comboLeft2 > 0) : (comboLeft1 > 0);
+        if (hitterCombo && !serveTargetActive && (shotType == 0 || shotType == 1 || shotType == 3))
+        {
+            int total = toPlayer ? comboTotal2 : comboTotal1;
+            int left = toPlayer ? comboLeft2 : comboLeft1;
+            int stage = total - left;
+            if (stage >= total - 1) shotType = 2;
+            else if (stage % 2 == 0) shotType = 12;
+            else shotType = 0;
+            if (toPlayer) comboLeft2--; else comboLeft1--;
+            if (!toPlayer) message = "コンボ " + (stage + 1) + "段目！";
+        }
+        incomingType = shotType;
         flyStart = shuttle.transform.position;
         StickFigure hitterFig = toPlayer ? cpuFig : playerFig;
         StickFigure receiverFig = toPlayer ? playerFig : cpuFig;
@@ -1563,6 +1936,8 @@ public class BadmintonGame : MonoBehaviour
         bool shooterAwake = toPlayer ? (awakenTime2 > 0f) : (awakenTime1 > 0f);
         if (shooterAwake) scatter *= 0.4f;
         scatter *= ScatterMul(toPlayer ? charType2 : charType1);
+        bool hitterSync = toPlayer ? (syncTime2 > 0f) : (syncTime1 > 0f);
+        if (hitterSync) scatter *= 0.5f;
         // POWER type: smashes and thunder fly faster
         if ((shotType == 1 || shotType == 2) && (toPlayer ? charType2 : charType1) == 0)
         {
@@ -1621,6 +1996,66 @@ public class BadmintonGame : MonoBehaviour
             cpuWillMiss = Random.value < (spMax ? 0.3f : 0.15f);
             featherMat.color = new Color(0.3f, 1f, 0.6f);
         }
+        else if (shotType == 10)
+        {
+            flyDuration = 0.29f;
+            flyArc = 0.6f;
+            cpuWillMiss = Random.value < (spMax ? 0.95f : 0.88f);
+            featherMat.color = new Color(1f, 0.25f, 0.1f);
+            shakeTime = 0.3f;
+        }
+        else if (shotType == 11)
+        {
+            flyDuration = 1.0f;
+            flyArc = 6.5f;
+            cpuWillMiss = Random.value < 0.5f;
+            featherMat.color = new Color(1f, 0.5f, 0.15f);
+        }
+        else if (shotType == 12)
+        {
+            flyDuration = 0.38f;
+            flyArc = 0.35f;
+            cpuWillMiss = Random.value < 0.6f;
+            featherMat.color = new Color(0.6f, 0.85f, 1f);
+            flyTarget = new Vector3(flyTarget.x, 0.2f, dirSign * Mathf.Clamp(Mathf.Abs(flyTarget.z), 3.0f, 4.6f));
+        }
+        else if (shotType == 13)
+        {
+            flyDuration = 0.34f;
+            flyArc = 0.5f;
+            cpuWillMiss = Random.value < 0.62f;
+            featherMat.color = new Color(0.6f, 1f, 0.7f);
+        }
+        else if (shotType == 15)
+        {
+            flyDuration = 0.72f;
+            flyArc = 1.05f;
+            flyTarget = new Vector3(Mathf.Clamp(flyTarget.x * 0.4f, -1.6f, 1.6f), 0.2f, dirSign * Random.Range(0.95f, 1.35f));
+            Vector3 oppPosZ = toPlayer ? playerFig.root.transform.position : cpuFig.root.transform.position;
+            cpuWillMiss = Random.value < (Mathf.Abs(oppPosZ.z) > 4f ? 0.5f : 0.18f);
+            featherMat.color = new Color(0.8f, 0.5f, 1f);
+        }
+        else if (shotType == 16)
+        {
+            flyDuration = 0.85f;
+            flyArc = 2.6f;
+            cpuWillMiss = Random.value < 0.3f;
+            featherMat.color = new Color(0.8f, 0.5f, 1f);
+            curveBend = (flyTarget.x >= 0f ? 1f : -1f) * 2.0f;
+            mirageFakeTarget = new Vector3(curveBend, 0.2f, 0f);
+        }
+        else if (shotType == 17)
+        {
+            flyDuration = 0.75f;
+            flyArc = 2.2f;
+            cpuWillMiss = Random.value < 0.3f;
+            featherMat.color = new Color(1f, 0.6f, 0.2f);
+            phantomActive = true;
+            phantomSwitched = false;
+            phantomRealTarget = new Vector3(
+                Mathf.Clamp(flyTarget.x + Random.Range(-1.3f, 1.3f), -4.2f, 4.2f), 0.2f,
+                dirSign * Mathf.Clamp(Mathf.Abs(flyTarget.z) + Random.Range(-0.9f, 0.9f), 0.8f, 6.8f));
+        }
         else if (shotType == 1)
         {
             flyDuration = 0.45f * (1f - 0.25f * power);
@@ -1642,6 +2077,13 @@ public class BadmintonGame : MonoBehaviour
             flyArc = 3f;
             cpuWillMiss = Random.value < 0.25f + 0.3f * power;
         }
+
+        // Game pace: slow every shot down; smashes and thunder get the biggest slow-down
+        flyDuration *= (shotType == 1 || shotType == 2) ? 1.7f : 1.45f;
+
+        // IRON WALL: the defender's wall slows incoming power shots down
+        bool defenderIron = toPlayer ? (ironWallTime1 > 0f) : (ironWallTime2 > 0f);
+        if (defenderIron && (shotType == 1 || shotType == 2 || shotType == 10)) flyDuration *= 1.25f;
 
         // PHASE 2 feint resolution (player 1 shots against the CPU)
         if (!toPlayer && !twoPlayer)
@@ -1673,6 +2115,12 @@ public class BadmintonGame : MonoBehaviour
         {
             if (cpuLevel == 0 && !cpuWillMiss && Random.value < 0.22f) cpuWillMiss = true;
             else if (cpuLevel == 2 && cpuWillMiss && Random.value < 0.5f) cpuWillMiss = false;
+        }
+
+        // CPU guard: defend against incoming smashes with the guard special
+        if (!toPlayer && !twoPlayer && (shotType == 1 || shotType == 2) && guardTime2 <= 0f && special2 >= 50f && Random.value < 0.6f)
+        {
+            TryGuard(1);
         }
         flying = true;
 
@@ -1880,6 +2328,13 @@ public class BadmintonGame : MonoBehaviour
             PlaceOnlineServePositions();
         }
 
+        // Opponent guard event: show their shield
+        if (netSync.GuardSeq != lastGuardSeq)
+        {
+            lastGuardSeq = netSync.GuardSeq;
+            if (netSync.GuardFrom != myAbs) oppGuardDisplay = netSync.GuardDur;
+        }
+
         // Incoming shot event from the opponent: replay the flight mirrored
         if (netSync.ShotSeq != lastShotSeq)
         {
@@ -1917,12 +2372,13 @@ public class BadmintonGame : MonoBehaviour
             flyStart = shuttle.transform.position;
             flyTarget = phantomRealTarget;
             flyTime = 0f;
-            flyDuration = 0.32f;
+            flyDuration = 0.46f;
             flyArc = 0.25f;
             t = 0f;
         }
         Vector3 pos = Vector3.Lerp(flyStart, flyTarget, t);
         pos.y = Mathf.Lerp(1.2f, 0.2f, t) + Mathf.Sin(t * Mathf.PI) * flyArc;
+        if (curveBend != 0f) pos.x += Mathf.Sin(t * Mathf.PI) * curveBend;
         shuttle.transform.position = pos;
         shadow.transform.position = new Vector3(pos.x, 0.06f, pos.z);
         landingMarker.SetActive(true);
@@ -1940,19 +2396,33 @@ public class BadmintonGame : MonoBehaviour
         // My special moves while the shuttle is coming to me
         if (toPlayerSide)
         {
-            int spType = -1;
-            if (Input.GetKeyDown(KeyCode.Z) || touchDown[2]) spType = 2;
-            if (Input.GetKeyDown(KeyCode.V) || touchDown[4]) spType = 4;
-            if (Input.GetKeyDown(KeyCode.B) || touchDown[5]) spType = 5;
-            if (spType >= 0 && special1 >= 50f
+            int spSlot = -1;
+            if (Input.GetKeyDown(KeyCode.Z) || touchDown[2]) spSlot = 0;
+            if (Input.GetKeyDown(KeyCode.V) || touchDown[4]) spSlot = 1;
+            if (spSlot >= 0 && special1 >= 50f
                 && DistanceXZ(playerFig.root.transform.position, pos) < 2.1f)
             {
-                bool maxVer = special1 >= 100f;
-                special1 = maxVer ? 0f : special1 - 50f;
-                message = SpecialName(spType) + (maxVer ? " MAX!" : "") + "（あなた）";
-                SendSpecial(false, spType, maxVer, P1AimX(), P1AimZ(), stamina1);
-                return;
+                int moveId = charMoves[charType1, spSlot];
+                bool reflectFail = moveId == 13 && !(incomingType == 1 || incomingType == 2 || incomingType == 10);
+                if (IsShotMove(moveId) && !reflectFail)
+                {
+                    bool maxVer = special1 >= 100f;
+                    special1 = maxVer ? 0f : special1 - 50f;
+                    message = SpecialName(moveId) + (maxVer ? " MAX!" : "") + "（あなた）";
+                    SendSpecial(false, moveId, maxVer, P1AimX(), P1AimZ(), stamina1);
+                    return;
+                }
             }
+        }
+
+        if (t >= 0.9f && toPlayerSide && guardTime1 > 0f) { DoGuardReturn(0); return; }
+        if (stepArmed1 && toPlayerSide && DistanceXZ(playerFig.root.transform.position, pos) < 1.4f)
+        {
+            stepArmed1 = false;
+            rallyHits++;
+            special1 = Mathf.Min(100f, special1 + 25f);
+            SendTo(false, stepMax1 ? 2 : 12, 0.5f, P1AimX(), P1AimZ(), stamina1);
+            return;
         }
 
         if (t >= 1f)
@@ -1960,6 +2430,7 @@ public class BadmintonGame : MonoBehaviour
             flying = false;
             phantomActive = false;
             mirageActive = false;
+            if (incomingType == 11) { StartBurst(flyTarget); shakeTime = 0.18f; }
             landingMarker.SetActive(false);
             if (toPlayerSide)
             {
@@ -1997,6 +2468,10 @@ public class BadmintonGame : MonoBehaviour
         phantomRealTarget = new Vector3(-netSync.ShotPhantom.x, 0.2f, -netSync.ShotPhantom.z);
         mirageFakeTarget = new Vector3(-netSync.ShotMirage.x, 0.2f, -netSync.ShotMirage.z);
         flyDuration = netSync.ShotDuration;
+        incomingType = type;
+        curveBend = type == 16 ? -netSync.ShotMirage.x : 0f;
+        if (ironWallTime1 > 0f && (type == 1 || type == 2 || type == 10)) flyDuration *= 1.25f;
+        if (type == 10) shakeTime = 0.3f;
         flyArc = netSync.ShotArc;
         flyTime = 0f;
         toPlayerSide = true;
@@ -2006,12 +2481,18 @@ public class BadmintonGame : MonoBehaviour
             lastServeWasServe = true;
             lastServeServerX = oppPos.x;
         }
-        phantomActive = type == 4;
+        phantomActive = type == 4 || type == 17;
         phantomSwitched = false;
         mirageActive = type == 5;
         if (type == 2) featherMat.color = new Color(1f, 0.4f, 0f);
         else if (type == 4) featherMat.color = new Color(0.7f, 0.3f, 1f);
         else if (type == 5) featherMat.color = new Color(0.3f, 1f, 0.6f);
+        else if (type == 10) featherMat.color = new Color(1f, 0.25f, 0.1f);
+        else if (type == 11) featherMat.color = new Color(1f, 0.5f, 0.15f);
+        else if (type == 12) featherMat.color = new Color(0.6f, 0.85f, 1f);
+        else if (type == 13) featherMat.color = new Color(0.6f, 1f, 0.7f);
+        else if (type == 15 || type == 16) featherMat.color = new Color(0.8f, 0.5f, 1f);
+        else if (type == 17) featherMat.color = new Color(1f, 0.6f, 0.2f);
         else featherMat.color = Color.white;
         bool bhOnline = flyStart.x < oppPos.x - 0.45f;
         StartSwing(cpuFig, type, bhOnline);
@@ -2311,9 +2792,9 @@ public class BadmintonGame : MonoBehaviour
         // Special buttons (small, above the shot cluster; dim until the gauge is ready)
         bool spReady = special1 >= 50f;
         Color dim = new Color(0.4f, 0.4f, 0.45f);
-        DrawTouchButton(2, "サンダー", spReady ? new Color(1f, 0.8f, 0.2f) : dim, touchHeld[2]);
-        DrawTouchButton(4, "ファントム", spReady ? new Color(0.7f, 0.35f, 1f) : dim, touchHeld[4]);
-        DrawTouchButton(5, "ミラージュ", spReady ? new Color(0.3f, 1f, 0.6f) : dim, touchHeld[5]);
+        DrawTouchButton(2, MoveShortName(charMoves[charType1, 0]), spReady ? new Color(1f, 0.8f, 0.2f) : dim, touchHeld[2]);
+        DrawTouchButton(4, MoveShortName(charMoves[charType1, 1]), spReady ? new Color(0.7f, 0.35f, 1f) : dim, touchHeld[4]);
+        DrawTouchButton(5, "ガード", spReady ? new Color(0.35f, 1f, 0.5f) : dim, touchHeld[5]);
     }
 
     // ---------- Sound (synthesized in code, no audio files) ----------
@@ -2405,6 +2886,7 @@ public class BadmintonGame : MonoBehaviour
         bgmSrc.volume = bgmVol * 0.5f;
         bgmSrc.Play();
         clipCheer = MakeCheer();
+        clipGuard = Synth("guard", 0.35f, (t, r) => (float)(System.Math.Sin(2.0 * System.Math.PI * 523.0 * t) + System.Math.Sin(2.0 * System.Math.PI * 784.0 * t) * 0.6) * 0.30f * (float)System.Math.Exp(-t * 7f));
     }
 
     AudioClip MakeCheer()
@@ -2481,12 +2963,12 @@ public class BadmintonGame : MonoBehaviour
     private int charSelectFor = -1;
     private readonly string[] charDesc = new string[6]
     {
-        "スマッシュが速くて強力。パワーで押し切る",
-        "足がとても速い。コート中を走り回れる",
-        "狙いが正確でブレが少ない。相手の癖も早く見抜く",
-        "ダッシュが長持ちする。守って粘るタイプ",
-        "チャージが速く、相手を惑わすトリッキーなタイプ",
-        "バランス型。必殺ゲージがたまりやすい"
+        "スマッシュが強力。必殺: オーバードライブ／メテオ",
+        "足がとても速い。必殺: ファントムステップ／ライトニング",
+        "狙いが正確でブレが少ない。必殺: ゼロ／カーブファントム",
+        "守って粘るタイプ。必殺: リフレクト／アイアンウォール",
+        "相手を惑わすトリッキーなタイプ。必殺: ミラージュ／カオス",
+        "バランス型。必殺: インフィニティコンボ／パーフェクトシンク"
     };
     private readonly float[,] charStats = new float[6, 4]
     {
@@ -2810,7 +3292,7 @@ public class BadmintonGame : MonoBehaviour
         {
             float hw = 820f, hh = 170f;
             GUI.DrawTexture(new Rect(W / 2 - hw / 2, H / 2 - hh / 2, hw, hh), texPanel);
-            GUI.Label(new Rect(W / 2 - hw / 2 + 24, H / 2 - hh / 2 + 18, hw - 48, 26), "1P: WASD移動, Shift=ダッシュ, スペース=クリア, X=スマッシュ, C=ドロップ, Z/V/B=必殺, T=キャラ変更", centerLabelStyle);
+            GUI.Label(new Rect(W / 2 - hw / 2 + 24, H / 2 - hh / 2 + 18, hw - 48, 26), "1P: WASD移動, Shift=ダッシュ, スペース=クリア, X=スマッシュ, C=ドロップ, Z/V=キャラ必殺, B=絶対ガード, T=キャラ変更", centerLabelStyle);
             GUI.Label(new Rect(W / 2 - hw / 2 + 24, H / 2 - hh / 2 + 52, hw - 48, 26), "サーブ: 打つキーでロング/ショート/フリック, 一番後ろの線から打つ", centerLabelStyle);
             GUI.Label(new Rect(W / 2 - hw / 2 + 24, H / 2 - hh / 2 + 86, hw - 48, 26), "打ち方: キーを押して離すと打つ。長押しでチャージ（強いショット＋ブレ減少）", centerLabelStyle);
             GUI.Label(new Rect(W / 2 - hw / 2 + 24, H / 2 - hh / 2 + 120, hw - 48, 26), "R=再戦, Esc=タイトル, H=ヘルプ表示/非表示", centerLabelStyle);

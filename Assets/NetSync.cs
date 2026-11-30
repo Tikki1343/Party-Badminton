@@ -112,4 +112,28 @@ public class NetSync : NetworkBehaviour
         if (HasStateAuthority) ApplyReset();
         else Rpc_PublishReset();
     }
+
+    // Guard (defensive special) event: the receiver only needs it for the shield visual
+    [Networked] public int GuardSeq { get; set; }
+    [Networked] public int GuardFrom { get; set; }
+    [Networked] public float GuardDur { get; set; }
+
+    void ApplyGuard(int from, float dur)
+    {
+        GuardFrom = from;
+        GuardDur = dur;
+        GuardSeq++;
+    }
+
+    [Rpc(RpcSources.All, RpcTargets.StateAuthority)]
+    public void Rpc_PublishGuard(int from, float dur)
+    {
+        ApplyGuard(from, dur);
+    }
+
+    public void PublishGuard(int from, float dur)
+    {
+        if (HasStateAuthority) ApplyGuard(from, dur);
+        else Rpc_PublishGuard(from, dur);
+    }
 }
