@@ -126,6 +126,10 @@ public class BadmintonGame : MonoBehaviour
     private bool onlineMatch = false;
     private bool iAmP1 = false;
     private string syncStatus = "未開始";
+    private int lastShotSeq = -1;
+    private int lastPointSeq = -1;
+    private int lastResetSeq = -1;
+    private bool myServe = false;
 
     void Start()
     {
@@ -1188,6 +1192,12 @@ public class BadmintonGame : MonoBehaviour
             cpuWillMiss = false;
         }
         flying = true;
+
+        // Online: publish this shot so the opponent's client can replay it mirrored
+        if (onlineMatch && netSync != null)
+        {
+            netSync.PublishShot(iAmP1 ? 1 : 2, shotType, flyTarget, phantomRealTarget, mirageFakeTarget, flyDuration, flyArc);
+        }
     }
 
     float DistanceXZ(Vector3 a, Vector3 b)
@@ -1228,21 +1238,47 @@ public class BadmintonGame : MonoBehaviour
         inStartScreen = false;
         ResetMatch();
         flying = false;
-        if (shuttle != null) shuttle.SetActive(false);
-        message = iAmP1 ? "オンライン対戦！ あなたは1P（動きの同期テスト）" : "オンライン対戦！ あなたは2P（動きの同期テスト）";
+        if (shuttle != null) shuttle.SetActive(true);
+        message = iAmP1 ? "オンライン対戦！ あなたは1P" : "オンライン対戦！ あなたは2P";
+        myServe = iAmP1;
+        serveTimer = 1.5f;
+        if (netSync != null)
+        {
+            lastShotSeq = netSync.ShotSeq;
+            lastPointSeq = netSync.PointSeq;
+            lastResetSeq = netSync.ResetSeq;
+        }
+        else
+        {
+            lastShotSeq = -1;
+            lastPointSeq = -1;
+            lastResetSeq = -1;
+        }
         SpawnNetSync();
     }
 
     async void SpawnNetSync()
     {
         if (!iAmP1) { syncStatus = "2P側はスポーンしない"; return; }
+        if (netSync != null)
+        {
+            // Reuse the existing sync object and reset the match state for both players
+            netSync.PublishReset();
+            syncStatus = "リセット送信OK";
+            return;
+        }
         if (netSyncPrefab == null) { syncStatus = "プレハブ未設定"; return; }
         if (runner == null) { syncStatus = "ランナーなし"; return; }
         syncStatus = "スポーン中...";
         try
         {
             NetworkObject obj = await runner.SpawnAsync(netSyncPrefab, Vector3.zero, Quaternion.identity, runner.LocalPlayer);
-            if (obj != null) { netSync = obj.GetComponent<NetSync>(); syncStatus = "スポーンOK"; }
+            if (obj != null)
+            {
+                netSync = obj.GetComponent<NetSync>();
+                syncStatus = "スポーンOK";
+                netSync.PublishReset();
+            }
             else syncStatus = "スポーン結果なし";
         }
         catch (System.Exception ex)
@@ -1254,6 +1290,9 @@ public class BadmintonGame : MonoBehaviour
     void UpdateOnline()
     {
         MovePlayer1();
+        UpdateCharge();
+        ApplyChargePose(playerFig, chargeType1 >= 0, shownType1);
+        UpdateAwakening();
         AnimateFigure(playerFig);
         AnimateFigure(cpuFig);
         if (netSync == null)
@@ -1261,10 +1300,189 @@ public class BadmintonGame : MonoBehaviour
             netSync = FindObjectOfType<NetSync>();
             if (netSync == null) return;
             syncStatus = "相手のを発見OK";
+            if (lastShotSeq < 0)
+            {
+                lastShotSeq = netSync.ShotSeq;
+                lastPointSeq = netSync.PointSeq;
+                lastResetSeq = netSync.ResetSeq;
+            }
         }
         netSync.SetPosLocal(iAmP1 ? 1 : 2, playerFig.root.transform.position);
         Vector3 rp = iAmP1 ? netSync.P2Pos : netSync.P1Pos;
         cpuFig.root.transform.position = new Vector3(-rp.x, 0f, -rp.z);
+        UpdateOnlineShuttle();
+        syncStatus = "自分 " + (iAmP1 ? "1P" : "2P")
+            + " shot受信 " + lastShotSeq + "/" + netSync.ShotSeq
+            + " from " + netSync.ShotFrom
+            + " 飛行 " + (flying ? "中" : "なし")
+            + " 自分宛 " + (toPlayerSide ? "YES" : "NO")
+            + " サーブ権 " + (myServe ? "あり" : "なし")
+            + " 点数seq " + lastPointSeq + "/" + netSync.PointSeq;
+    }
+
+    void UpdateOnlineShuttle()
+    {
+        if (netSync == null) return;
+        int myAbs = iAmP1 ? 1 : 2;
+
+        // Match reset event (either player pressed R after game over)
+        if (netSync.ResetSeq != lastResetSeq)
+        {
+            lastResetSeq = netSync.ResetSeq;
+            lastShotSeq = netSync.ShotSeq;
+            lastPointSeq = netSync.PointSeq;
+            ResetMatch();
+            playerScore = 0;
+            cpuScore = 0;
+            gameOver = false;
+            flying = false;
+            myServe = iAmP1;
+            serveTimer = 1.5f;
+            message = "オンライン対戦！ あなたは" + (iAmP1 ? "1P" : "2P");
+        }
+        if (gameOver)
+        {
+            if (Input.GetKeyDown(KeyCode.R)) netSync.PublishReset();
+            return;
+        }
+
+        // Point event: scores are absolute, map them to my screen
+        if (netSync.PointSeq != lastPointSeq)
+        {
+            lastPointSeq = netSync.PointSeq;
+            playerScore = iAmP1 ? netSync.ScoreP1 : netSync.ScoreP2;
+            cpuScore = iAmP1 ? netSync.ScoreP2 : netSync.ScoreP1;
+            bool iScored = netSync.LastScorer == myAbs;
+            flying = false;
+            phantomActive = false;
+            mirageActive = false;
+            landingMarker.SetActive(false);
+            if (playerScore >= 5 || cpuScore >= 5)
+            {
+                gameOver = true;
+                message = playerScore >= 5 ? "あなたの勝ち！ Rで再戦" : "相手の勝ち… Rで再戦";
+                return;
+            }
+            message = iScored ? "あなたの点！" : "相手の点！";
+            myServe = iScored;
+            serveTimer = 1.5f;
+        }
+
+        // Incoming shot event from the opponent: replay the flight mirrored
+        if (netSync.ShotSeq != lastShotSeq)
+        {
+            lastShotSeq = netSync.ShotSeq;
+            if (netSync.ShotFrom != myAbs)
+            {
+                ReceiveOnlineShot();
+            }
+        }
+
+        // I serve the next rally (the point winner serves)
+        if (myServe && !flying)
+        {
+            serveTimer -= Time.deltaTime;
+            if (serveTimer <= 0f)
+            {
+                myServe = false;
+                SendTo(false, 0, 0f, 0f, 0f, 100f);
+            }
+        }
+
+        if (!flying)
+        {
+            landingMarker.SetActive(false);
+            return;
+        }
+
+        // Advance the flight (same for my outgoing shot and the incoming one)
+        flyTime += Time.deltaTime;
+        float t = Mathf.Clamp01(flyTime / flyDuration);
+        if (phantomActive && !phantomSwitched && t >= 0.55f)
+        {
+            phantomSwitched = true;
+            flyStart = shuttle.transform.position;
+            flyTarget = phantomRealTarget;
+            flyTime = 0f;
+            flyDuration = 0.32f;
+            flyArc = 0.25f;
+            t = 0f;
+        }
+        Vector3 pos = Vector3.Lerp(flyStart, flyTarget, t);
+        pos.y = Mathf.Lerp(1.2f, 0.2f, t) + Mathf.Sin(t * Mathf.PI) * flyArc;
+        shuttle.transform.position = pos;
+        shadow.transform.position = new Vector3(pos.x, 0.06f, pos.z);
+        landingMarker.SetActive(true);
+        float pulse = 1f + Mathf.Sin(Time.time * 10f) * 0.15f;
+        landingMarker.transform.localScale = new Vector3(pulse, 0.04f, pulse);
+        Vector3 markerPos = mirageActive ? mirageFakeTarget : flyTarget;
+        landingMarker.transform.position = new Vector3(markerPos.x, 0.05f, markerPos.z);
+        Vector3 dir = pos - prevShuttlePos;
+        if (dir.sqrMagnitude > 0.0001f)
+        {
+            shuttle.transform.rotation = Quaternion.LookRotation(dir);
+        }
+        prevShuttlePos = pos;
+
+        // My special moves while the shuttle is coming to me
+        if (toPlayerSide)
+        {
+            int spType = -1;
+            if (Input.GetKeyDown(KeyCode.Z)) spType = 2;
+            if (Input.GetKeyDown(KeyCode.V)) spType = 4;
+            if (Input.GetKeyDown(KeyCode.B)) spType = 5;
+            if (spType >= 0 && special1 >= 50f
+                && DistanceXZ(playerFig.root.transform.position, pos) < 2.1f)
+            {
+                bool maxVer = special1 >= 100f;
+                special1 = maxVer ? 0f : special1 - 50f;
+                message = SpecialName(spType) + (maxVer ? " MAX!" : "") + "（あなた）";
+                SendSpecial(false, spType, maxVer, Input.GetAxis("Horizontal"), Input.GetAxis("Vertical"), stamina1);
+                return;
+            }
+        }
+
+        if (t >= 1f)
+        {
+            flying = false;
+            phantomActive = false;
+            mirageActive = false;
+            landingMarker.SetActive(false);
+            if (toPlayerSide)
+            {
+                // I could not return it, so the opponent scores. The receiver judges the point.
+                int s1 = netSync.ScoreP1;
+                int s2 = netSync.ScoreP2;
+                if (myAbs == 1) s2++; else s1++;
+                netSync.PublishPoint(s1, s2, myAbs == 1 ? 2 : 1);
+            }
+            // If it was my own shot flying out, the opponent judges on their side.
+        }
+    }
+
+    void ReceiveOnlineShot()
+    {
+        int type = netSync.ShotType;
+        Vector3 oppPos = cpuFig.root.transform.position;
+        flyStart = new Vector3(oppPos.x, 1.2f, oppPos.z);
+        flyTarget = new Vector3(-netSync.ShotTarget.x, 0.2f, -netSync.ShotTarget.z);
+        phantomRealTarget = new Vector3(-netSync.ShotPhantom.x, 0.2f, -netSync.ShotPhantom.z);
+        mirageFakeTarget = new Vector3(-netSync.ShotMirage.x, 0.2f, -netSync.ShotMirage.z);
+        flyDuration = netSync.ShotDuration;
+        flyArc = netSync.ShotArc;
+        flyTime = 0f;
+        toPlayerSide = true;
+        phantomActive = type == 4;
+        phantomSwitched = false;
+        mirageActive = type == 5;
+        if (type == 2) featherMat.color = new Color(1f, 0.4f, 0f);
+        else if (type == 4) featherMat.color = new Color(0.7f, 0.3f, 1f);
+        else if (type == 5) featherMat.color = new Color(0.3f, 1f, 0.6f);
+        else featherMat.color = Color.white;
+        shuttle.SetActive(true);
+        shuttle.transform.position = flyStart;
+        prevShuttlePos = flyStart;
+        flying = true;
     }
 
     void OnGUI()
@@ -1310,7 +1528,7 @@ public class BadmintonGame : MonoBehaviour
         }
 
         // Compact HUD: only the essentials. Full help is behind the H key.
-        string rightName = twoPlayer ? "2P" : "CPU";
+        string rightName = onlineMatch ? "相手" : (twoPlayer ? "2P" : "CPU");
         GUI.Label(new Rect(10, 10, 500, 30), "1P " + playerScore + " - " + cpuScore + " " + rightName);
         GUI.Label(new Rect(10, 40, 500, 30), "1P " + charNames[charType1] + " / 必殺 " + (int)special1 + "% / 体力 " + (int)stamina1);
         if (twoPlayer)

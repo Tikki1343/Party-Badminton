@@ -1,6 +1,6 @@
 %YAML 1.1
 %TAG !u! tag:unity3d.com,2011:
---- !u!1 &5194913465633873863
+--- !u!1 &5530022690435764609
 GameObject:
   m_ObjectHideFlags: 0
   m_CorrespondingSourceObject: {fileID: 0}
@@ -8,9 +8,9 @@ GameObject:
   m_PrefabAsset: {fileID: 0}
   serializedVersion: 6
   m_Component:
-  - component: {fileID: 6260235455495946411}
-  - component: {fileID: 1145664903453270068}
-  - component: {fileID: 3589802050807244411}
+  - component: {fileID: 10404420865748742}
+  - component: {fileID: 4179275924034425320}
+  - component: {fileID: 4710581830690155973}
   m_Layer: 0
   m_Name: NetSync
   m_TagString: Untagged
@@ -18,52 +18,65 @@ GameObject:
   m_NavMeshLayer: 0
   m_StaticEditorFlags: 0
   m_IsActive: 1
---- !u!4 &6260235455495946411
+--- !u!4 &10404420865748742
 Transform:
   m_ObjectHideFlags: 0
   m_CorrespondingSourceObject: {fileID: 0}
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
-  m_GameObject: {fileID: 5194913465633873863}
+  m_GameObject: {fileID: 5530022690435764609}
   serializedVersion: 2
   m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
-  m_LocalPosition: {x: 1.43173, y: -1.16286, z: -0.4748}
+  m_LocalPosition: {x: -6.45259, y: -0, z: -19.71747}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
   m_Children: []
   m_Father: {fileID: 0}
   m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
---- !u!114 &1145664903453270068
+--- !u!114 &4179275924034425320
 MonoBehaviour:
   m_ObjectHideFlags: 0
   m_CorrespondingSourceObject: {fileID: 0}
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
-  m_GameObject: {fileID: 5194913465633873863}
+  m_GameObject: {fileID: 5530022690435764609}
   m_Enabled: 1
   m_EditorHideFlags: 0
   m_Script: {fileID: -1552182283, guid: e725a070cec140c4caffb81624c8c787, type: 3}
   m_Name: 
   m_EditorClassIdentifier: Fusion.Runtime.dll::Fusion.NetworkObject
-  SortKey: 4291256192
+  SortKey: 807074501
   SendPriority: 1
   EnableInterpolation: 1
   Flags: 262146
   NestedObjects: []
   NetworkedBehaviours:
-  - {fileID: 3589802050807244411}
+  - {fileID: 4710581830690155973}
   ForceRemoteRenderTimeframe: 0
---- !u!114 &3589802050807244411
+--- !u!114 &4710581830690155973
 MonoBehaviour:
   m_ObjectHideFlags: 0
   m_CorrespondingSourceObject: {fileID: 0}
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
-  m_GameObject: {fileID: 5194913465633873863}
+  m_GameObject: {fileID: 5530022690435764609}
   m_Enabled: 1
   m_EditorHideFlags: 0
-  m_Script: {fileID: 11500000, guid: bed364de8f950da4da068b987ec873dc, type: 3}
+  m_Script: {fileID: 11500000, guid: 55afe6ab34126634aa3df1dd4087f1b7, type: 3}
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::NetSync
   _P1Pos: {x: 0, y: 0, z: 0}
   _P2Pos: {x: 0, y: 0, z: 0}
+  _ShotSeq: 0
+  _ShotFrom: 0
+  _ShotType: 0
+  _ShotTarget: {x: 0, y: 0, z: 0}
+  _ShotPhantom: {x: 0, y: 0, z: 0}
+  _ShotMirage: {x: 0, y: 0, z: 0}
+  _ShotDuration: 0
+  _ShotArc: 0
+  _ScoreP1: 0
+  _ScoreP2: 0
+  _PointSeq: 0
+  _LastScorer: 0
+  _ResetSeq: 0
